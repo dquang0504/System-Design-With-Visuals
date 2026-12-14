@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 7 · Preemption 10ms, Tín hiệu SIGURG và Kiểm kho STW GC</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .slot-ok rect { fill: color-mix(in srgb, var(--ok) 18%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  .slot-risk rect { fill: color-mix(in srgb, var(--risk) 22%, var(--surface)); stroke: var(--risk); stroke-width: 2; }
+  .slot-ok text, .slot-risk text { fill: var(--text); font: 600 14px var(--font-mono); text-anchor: middle; }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="9 trang phụ giải thích thuật ngữ">
+    <a href="g-m-p.html">1. G-M-P</a>
+    <a href="run-queues.html">2. Hàng đợi</a>
+    <a href="stack-context-switch.html">3. Stack &amp; Context switch</a>
+    <a href="netpoll-syscall.html">4. Netpoll &amp; Syscall</a>
+    <a href="gomaxprocs-cfs.html">5. GOMAXPROCS &amp; CFS</a>
+    <a href="channel-leak.html">6. Leak &amp; Channel</a>
+    <a href="preemption-stw.html" aria-current="page">7. Preemption &amp; STW</a>
+    <a href="cgo-lockosthread.html">8. cgo &amp; LockOSThread</a>
+    <a href="worker-pool-backpressure.html">9. Worker pool</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-preempt">
+    <p class="eyebrow">Trang phụ nền tảng 7 / 9 · Làm sao giật lại bếp từ tay một đầu bếp ngoan cố?</p>
+    <h1>Trước Go 1.14 chỉ <span class="num">nhắc khéo lúc gọi hàm</span>; từ Go 1.14 quản lý bấm <span class="num">chuông điện SIGURG</span> thẳng vào tai sau 10 ms</h1>
+    <p class="lead">Nếu một đầu bếp cứ cắm đầu thái hành trong vòng lặp <code>for { i++ }</code> không gọi hàm nào khác, cả nhà hàng sẽ ra sao khi đến giờ dừng tay kiểm kho <b>STW (Stop-The-World)</b>?</p>
+  </header>
+
+  <div class="story-banner" id="sec-sigurg">
+    <span class="chip info">Ba khái niệm cốt lõi cho câu hỏi Q6</span>
+    <p>• <b>1. Cooperative Preemption (Nhắc khéo trước Go 1.14):</b> Trình biên dịch lén gắn một trạm gác nhỏ ở <b>đầu mỗi lời gọi hàm</b>. Nếu một goroutine chạy vòng lặp toán học thuần túy <code>for { sum += x }</code> không hề gọi hàm nào, nó sẽ không bao giờ đi qua trạm gác → Chiếm chết Quầy P suốt hàng chục giây!<br>
+    • <b>2. <span id="sec-stw">STW (Stop-The-World)</span>:</b> Mỗi kỳ dọn rác (GC), quản lý hô: <i>"Tất cả các quầy tạm dừng 0.1 ms để bật máy kiểm kho!"</i>. Nếu 7 quầy đã ngoan ngoãn dừng tay mà 1 quầy cứ cắm đầu chạy vòng lặp không dừng, <b>cả 7 quầy kia cũng phải đứng chờ theo</b> làm treo cứng toàn bộ hệ thống!<br>
+    • <b>3. Async Preemption bằng <code>SIGURG</code> (Từ Go 1.14+):</b> Anh quản lý đi tuần <a class="ve-term" href="netpoll-syscall.html#sec-sysmon" data-term="sysmon">sysmon</a> thấy ai ôm bếp quá <b>10 mili-giây</b> liền nhờ Hệ điều hành bắn tín hiệu Unix <b><code>SIGURG</code></b> thẳng vào OS Thread <code>M</code> đó, ép nó dừng tại điểm lệnh máy an toàn gần nhất và nhường quầy ngay!</p>
+  </div>
+
+  <figure class="ve-steps" id="fig-preempt">
+    <div class="frame">
+      <svg class="ve-svg" viewBox="0 0 920 320" role="img" aria-label="Đối chiếu vòng lặp chặt làm treo toàn bộ STW GC trước Go 1.14 và cách sysmon bắn tín hiệu SIGURG sau 10ms ở Go 1.14 trở lên">
+        <rect class="ve-bnd" x="20" y="18" width="420" height="280" rx="6"/>
+        <text class="ve-bnd-t" x="36" y="42">TRƯỚC GO 1.14 · CHỈ NGẮT KHI GỌI HÀM</text>
+
+        <rect class="ve-bnd" x="475" y="18" width="425" height="280" rx="6"/>
+        <text class="ve-bnd-t" x="491" y="42">TỪ GO 1.14+ · CHUÔNG KHẨN SIGURG (10 MS)</text>
+
+        <path class="ve-e is-hot" data-s="2 3" d="M687 136V190"/>
+        <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M687 136V190'); --dur: 650ms"/>
+
+        <g class="ve-n" data-s="0 1">
+          <rect class="sh" x="45" y="64" width="370" height="78" rx="6"/>
+          <text x="230" y="96">Vòng lặp chặt: for { x++ }</text>
+          <text class="sub" x="230" y="122">Không gọi hàm → Không thấy cờ dừng!</text>
+        </g>
+
+        <g class="ve-at slot-risk" data-s="1 2 3">
+          <rect x="45" y="190" width="370" height="86" rx="6"/>
+          <text x="230" y="224">✕ Khi GC hô STW: Quầy này điếc!</text>
+          <text x="230" y="252">Làm đóng băng lây sang mọi Quầy P khác!</text>
+        </g>
+
+        <g class="ve-n is-key" data-s="0 2 3">
+          <rect class="sh" x="500" y="60" width="375" height="76" rx="6"/>
+          <text x="687" y="92">Quản lý sysmon đo đồng hồ &gt; 10 ms</text>
+          <text class="sub" x="687" y="118">Bắn tín hiệu hệ điều hành SIGURG vào M</text>
+        </g>
+
+        <g class="ve-at slot-ok" data-s="2">
+          <rect x="500" y="190" width="375" height="86" rx="6"/>
+          <text x="687" y="224">✓ Thread M bắt tín hiệu ngay lập tức</text>
+          <text x="687" y="252">Chèn hàm asyncPreempt() nhường Quầy P!</text>
+        </g>
+
+        <g class="ve-at slot-ok" data-s="3">
+          <rect x="500" y="190" width="375" height="86" rx="6"/>
+          <text x="687" y="224">! Ngoại lệ vẫn không ngắt ngay được:</text>
+          <text x="687" y="252">Đang ở code C (cgo) hoặc vùng nosplit!</text>
+        </g>
+      </svg>
+    </div>
+    <div class="ve-player">
+      <ol class="ve-cap">
+        <li data-n="1/3">Tử huyệt cũ (Trước Go 1.14): Chỉ một vòng lặp tính toán không gọi hàm cũng đủ làm treo cứng đợt thu gom rác STW của cả máy chủ.</li>
+        <li data-n="2/3">Đột phá Go 1.14+: sysmon dùng tín hiệu Unix SIGURG đánh thẳng vào luồng hệ điều hành M sau 10 ms, buộc goroutine dừng ở điểm máy an toàn mà không cần chờ gọi hàm.</li>
+        <li data-n="3/3">Những góc khuất Senior cần nhớ: SIGURG vẫn phải đợi nếu goroutine đang chạy đoạn runtime cấm ngắt (//go:nosplit, chép mảng byte khổng lồ hàng GB trong 1 lệnh assembly) hoặc đang thực thi bên trong thư viện C qua cgo!</li>
+      </ol>
+      <button data-go="-1" aria-label="Bước trước">←</button>
+      <button data-play>Play</button>
+      <input type="range" min="0" value="0" aria-label="Bước">
+      <button data-go="1" aria-label="Bước tiếp">→</button>
+    </div>
+    <figcaption><span class="fig-n"></span>Nhờ chọn tín hiệu hiếm dùng <code>SIGURG</code>, Go tránh đụng độ với các tín hiệu quen thuộc của ứng dụng như <code>SIGINT</code>, <code>SIGTERM</code> hay <code>SIGUSR1</code>.</figcaption>
+  </figure>
+</main>
+<script src="../assets/glossary.js"></script>
+</body>
+</html>

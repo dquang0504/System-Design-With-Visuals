@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Phần 1 · Go Context Internals &amp; Cross-Service Cancellation (Chương 0 + Q1–Q3)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .vkey-box {
+    background: var(--surface);
+    border: 1.5px solid var(--border-bright);
+    border-radius: var(--r-2);
+    padding: var(--s-4);
+    margin: var(--s-4) 0;
+  }
+  .vkey-box p { margin: var(--s-2) 0 0 0; max-width: 72ch; }
+  .interview-box {
+    background: var(--surface);
+    border: 1.5px solid var(--accent);
+    border-radius: var(--r-2);
+    padding: var(--s-4);
+    margin: var(--s-5) 0;
+  }
+  .interview-box h3 { margin-top: var(--s-2); }
+  .interview-box li, .interview-box p { max-width: 80ch; }
+  .live-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-4);
+    align-items: center;
+    padding: var(--s-3) var(--s-4);
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    margin-bottom: var(--s-3);
+  }
+  .live-controls label {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-1);
+    font: 500 var(--t-small) var(--font-mono);
+    color: var(--text-dim);
+    min-width: 195px;
+    flex: 1;
+  }
+  .live-controls label span.val-readout {
+    color: var(--text);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .live-controls input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .svg-title { fill: var(--text); font: 600 15px var(--font-body); }
+  .svg-sub { fill: var(--text-dim); font: 500 14px var(--font-mono); }
+  .svg-mono { fill: var(--text); font: 600 14px var(--font-mono); font-variant-numeric: tabular-nums; }
+  .slot-ok rect { fill: color-mix(in srgb, var(--ok) 18%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  .slot-warn rect { fill: color-mix(in srgb, var(--warn) 20%, var(--surface)); stroke: var(--warn); stroke-width: 2; }
+  .slot-risk rect { fill: color-mix(in srgb, var(--risk) 22%, var(--surface)); stroke: var(--risk); stroke-width: 2; }
+  .slot-ok text, .slot-warn text, .slot-risk text { fill: var(--text); font: 600 14px var(--font-mono); text-anchor: middle; }
+  .bar-bg { fill: var(--surface); stroke: var(--border-bright); stroke-width: 1; }
+  .bar-ok { fill: var(--ok); }
+  .bar-risk { fill: var(--risk); }
+  details {
+    margin: var(--s-3) 0;
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    padding: var(--s-2) var(--s-4);
+  }
+  details summary { cursor: pointer; font-weight: 600; }
+  details pre { overflow-x: auto; }
+  .part-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 12px;
+    margin: 16px 0 24px 0;
+  }
+  @media print { .live-controls { display: none; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <nav class="concept-nav-pills" aria-label="Các phần của bộ học liệu">
+    <a href="index.html" aria-current="page">Phần 1 · Nền tảng + Q1–Q3</a>
+    <a href="q4-q7.html">Phần 2 · Q4–Q7</a>
+    <a href="t1-t5-e1.html">Phần 3 · Trade-off T1–T5 &amp; Explain 60s</a>
+  </nav>
+</div>
+<nav class="ve-toc" data-layout="side" aria-label="Mục lục Phần 1">
+  <div>
+    <a href="#overview">0 · Dây Chuông Khẩn Cấp</a>
+    <a href="#q1">Q1 · Ruột 4 loại Context</a>
+    <a href="#q2">Q2 · 30+ Service &amp; Bão Retry</a>
+    <a href="#q3">Q3 · Ngắt ở 50ms tới tận pgx</a>
+  </div>
+  <span class="pos"></span>
+</nav>
+<main>
+  <header id="overview">
+    <p class="eyebrow">System Design Visual Key · Go Context Internals, Deadlines &amp; Distributed Cancellation</p>
+    <h1>Một cú tắt App ở mili-giây thứ <span class="num">50</span> làm sao thắng gấp cả đoàn tàu <span class="num">30 dịch vụ Go</span> và dừng luôn câu lệnh SQL dưới đáy?</h1>
+    <p class="lead">Tiếp nối câu chuyện <b>Nhà hàng Bếp Go</b>: Khi một đơn đặt tiệc tỏa ra hàng chục trạm dịch vụ, <code>context.Context</code> chính là <b>sợi dây chuông khẩn cấp một chiều kèm xấp giấy thông hành</b> đi theo từng bước chân của đơn hàng. Rê chuột vào từ gạch chấm bi như <a class="ve-term" href="concepts/four-ctx-types.html#sec-cancel" data-term="cancelctx">cancelCtx</a>, <a class="ve-term" href="concepts/grpc-http2-pgx-cancel.html#sec-rst" data-term="rst-stream">RST_STREAM</a> hay <a class="ve-term" href="concepts/grpc-http2-pgx-cancel.html#sec-pgx" data-term="pgx-cancel">pgx CancelRequest</a> để xem giải nghĩa nhanh hoặc bấm vào để mở trang minh họa riêng!</p>
+    <p class="meta">Trọn bộ 13 câu (Q1–Q7 · T1–T5 · E1 60s) + 7 Trang phụ giải thích gốc rễ cho người mới</p>
+  </header>
+
+  <div class="part-cards">
+    <a class="concept-card" href="index.html">
+      <div class="concept-card-tag">Phần 1 (Đang xem)</div>
+      <div class="concept-card-title">Nền tảng + Active Recall Q1, Q2, Q3</div>
+      <p class="concept-card-desc">Giải phẫu 4 struct trong stdlib, bão Zombie ở lưới 30+ microservice, và hành trình ngắt kết nối 50ms xuyên từ Gateway qua gRPC tới tận PostgreSQL.</p>
+    </a>
+    <a class="concept-card" href="q4-q7.html">
+      <div class="concept-card-tag">Phần 2 · Mở xem tiếp →</div>
+      <div class="concept-card-title">Active Recall Q4, Q5, Q6, Q7</div>
+      <p class="concept-card-desc">HTTP 202 &amp; WithoutCancel, khóa struct riêng tư chống lộ Tenant, rò rỉ Timer trong vòng lặp Retry, và 2 lỗi Context chí mạng do AI sinh ra.</p>
+    </a>
+    <a class="concept-card" href="t1-t5-e1.html">
+      <div class="concept-card-tag">Phần 3 · Mở xem tiếp →</div>
+      <div class="concept-card-title">5 Trade-offs (T1–T5) &amp; Phòng Tập E1 60s</div>
+      <p class="concept-card-desc">Ngân sách từng chặng, ranh giới WithValue, AfterFunc không tốn goroutine, khiên chắn giao dịch Stripe, và máy chấm bài nói 60s không dùng từ cấm.</p>
+    </a>
+  </div>
+
+  <div class="story-banner">
+    <span class="chip info">Chương 0 · Tại sao Go truyền <code>ctx</code> ở đầu mọi hàm thay vì giấu ngầm như Java / Python?</span>
+    <p>Trong nhiều ngôn ngữ khác, thông tin của một vị khách (mã theo dõi, hạn giờ) thường được giấu ngầm vào luồng hệ điều hành. Nhưng ở bộ bài trước ta đã biết: trong Go, một đơn hàng đẻ ra hàng chục tờ phiếu <code>goroutine</code> nhảy thoăn thoắt qua lại giữa các đầu bếp khác nhau!<br>
+    Vì vậy Go chọn cách <b>minh bạch tuyệt đối</b>: kẹp thẳng chiếc bìa hồ sơ <code>ctx context.Context</code> vào <b>tham số đầu tiên của mọi hàm</b>. Chiếc bìa này mang đúng 3 thứ:<br>
+    1. <b>Ống chuông báo dừng (<code>Done()</code>):</b> Khách bỏ về là đóng ống, mọi bếp đang cầm bìa nghe tiếng báo dừng ngay.<br>
+    2. <b>Đồng hồ hạn chót (<code>Deadline()</code>):</b> Cho biết đơn hàng này còn tối đa bao nhiêu mili-giây để sống.<br>
+    3. <b>Xấp giấy ghi chú (<code>Value(key)</code>):</b> Đính kèm <code>trace_id</code>, <code>tenant_id</code> đi xuyên qua các trạm.</p>
+  </div>
+
+  <figure id="fig-ch0">
+    <div class="frame">
+      <svg class="ve-svg" viewBox="0 0 920 225" role="img" aria-label="Bìa hồ sơ Context đi kèm tham số đầu tiên xuyên từ API Gateway sang gRPC Authz tới tận trình điều khiển pgx và PostgreSQL">
+        <path class="ve-e" d="M265 112H345"/>
+        <path class="ve-e is-hot" d="M605 112H665"/>
+
+        <path data-flow="ctxflow" data-every="650" d="M147 112H475H780"/>
+        <g class="ve-dots" aria-hidden="true"></g>
+
+        <g class="ve-n">
+          <rect class="sh" x="30" y="66" width="235" height="92" rx="6"/>
+          <text x="147" y="102">1. Quầy Lễ Tân HTTP</text>
+          <text class="sub" x="147" y="130">Tạo r.Context() (500ms)</text>
+        </g>
+
+        <g class="ve-n is-key">
+          <rect class="sh" x="345" y="66" width="260" height="92" rx="6"/>
+          <text x="475" y="102">2. Trạm gRPC Authz</text>
+          <text class="sub" x="475" y="130">Kế thừa hạn chót qua mạng</text>
+        </g>
+
+        <g class="ve-n">
+          <rect class="sh" x="665" y="66" width="235" height="92" rx="6"/>
+          <text x="782" y="102">3. Kho PostgreSQL</text>
+          <text class="sub" x="782" y="130">Ngắt ngay khi chuông reo</text>
+        </g>
+      </svg>
+    </div>
+    <figcaption><span class="fig-n"></span>Khi sợi dây chuông này được nối thông suốt từ đầu tới cuối, không một giọt CPU hay kết nối Database nào bị đốt vô ích cho vị khách đã rời đi.</figcaption>
+  </figure>
+
+  <h3>Kho 7 trang phụ nền tảng cho người mới (Bấm vào để học kỹ từng mảnh ghép)</h3>
+  <div class="concept-grid">
+    <a class="concept-card" href="concepts/four-ctx-types.html?back=..%2Findex.html%23overview">
+      <div class="concept-card-tag">Trang phụ 1</div>
+      <div class="concept-card-title">4 Loại Hộp Context &amp; Luật 1 Chiều</div>
+      <p class="concept-card-desc">Bấm thử nút hủy ở Con vs ở Cha để thấy vì sao dây chuông chỉ truyền xuống dưới.</p>
+    </a>
+    <a class="concept-card" href="concepts/microservice-mesh-cascade.html?back=..%2Findex.html%23overview">
+      <div class="concept-card-tag">Trang phụ 2</div>
+      <div class="concept-card-title">Zombie Work &amp; Bão Thử Lại (Retry)</div>
+      <p class="concept-card-desc">Vì sao 25 vị khách bấm Retry 3 lần lại chiếm sạch 100 khe cắm Database?</p>
+    </a>
+    <a class="concept-card" href="concepts/grpc-http2-pgx-cancel.html?back=..%2Findex.html%23overview">
+      <div class="concept-card-tag">Trang phụ 3</div>
+      <div class="concept-card-title">TCP RST, RST_STREAM &amp; pgx Cancel</div>
+      <p class="concept-card-desc">Ba phép biến hình đưa lệnh hủy từ RAM qua dây cáp quang tới tận nhân Postgres.</p>
+    </a>
+    <a class="concept-card" href="concepts/withoutcancel-detached.html?back=..%2Findex.html%23overview">
+      <div class="concept-card-tag">Trang phụ 4</div>
+      <div class="concept-card-title">HTTP 202 &amp; context.WithoutCancel</div>
+      <p class="concept-card-desc">Cái bẫy net/http giật cầu dao r.Context() ngay khi Handler vừa trả lời xong.</p>
+    </a>
+    <a class="concept-card" href="concepts/withvalue-struct-key.html?back=..%2Findex.html%23overview">
+      <div class="concept-card-tag">Trang phụ 5</div>
+      <div class="concept-card-title">Đụng độ String Key vs Struct Key</div>
+      <p class="concept-card-desc">Phòng thí nghiệm xem thư viện ngoài ghi đè mất mã khách hàng Tenant ra sao.</p>
+    </a>
+    <a class="concept-card" href="concepts/timer-leak-afterfunc.html?back=..%2Findex.html%23overview">
+      <div class="concept-card-tag">Trang phụ 6</div>
+      <div class="concept-card-title">Rò rỉ Timer khi Retry &amp; AfterFunc</div>
+      <p class="concept-card-desc">Tại sao defer cancel() đặt trong vòng lặp for lại bỏ quên hàng vạn đồng hồ?</p>
+    </a>
+    <a class="concept-card" href="concepts/fanout-shield-60s.html?back=..%2Findex.html%23overview">
+      <div class="concept-card-tag">Trang phụ 7</div>
+      <div class="concept-card-title">Phát loa Fan-out &amp; Khiên chắn Stripe</div>
+      <p class="concept-card-desc">Khi nào phải dừng tức thì 15 nhánh, và khi nào CẤM được dừng sau khi đã trừ tiền!</p>
+    </a>
+  </div>
+
+  <section id="q1">
+    <div class="sec-head">
+      <p class="ve-label caps">Câu hỏi 1</p>
+      <h2>emptyCtx, cancelCtx, timerCtx và valueCtx được cài đặt cụ thể thế nào trong thư viện chuẩn của Go, và tại sao tín hiệu hủy chỉ đi nghiêm ngặt từ Cha xuống Con?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip info">Giải phẫu 4 chiếc hộp bọc lồng nhau như búp bê Nga</span>
+      <p>Nhiều người mới tưởng <code>context</code> là một vật thể khổng lồ chứa đủ mọi bảng băm. Thực tế trong file <code>context/context.go</code> của Go, mỗi lần bạn gọi <code>WithCancel</code>, <code>WithTimeout</code> hay <code>WithValue</code>, Go <b>không bao giờ sửa hộp cũ</b> mà <b>bọc thêm một chiếc hộp nhỏ mới ra bên ngoài</b>:<br>
+      1. <a class="ve-term" href="concepts/four-ctx-types.html#sec-empty" data-term="emptyctx">emptyCtx</a>: Hộp rỗng <code>0 byte</code> làm đáy (<code>Background()</code>, <code>TODO()</code>), không bao giờ đóng.<br>
+      2. <a class="ve-term" href="concepts/four-ctx-types.html#sec-cancel" data-term="cancelctx">cancelCtx</a>: Giữ <code>mu sync.Mutex</code>, ống <code>done chan struct{}</code> (được tạo lười biếng khi ai đó gọi <code>Done()</code> lần đầu để tiết kiệm RAM!), bản đồ các con <code>children map[canceler]struct{}</code> và lỗi <code>err</code>. Khi tạo một <code>cancelCtx</code> con từ cha, cha ghi địa chỉ của con vào sổ <code>children</code>.<br>
+      3. <a class="ve-term" href="concepts/four-ctx-types.html#sec-timer" data-term="timerctx">timerCtx</a>: Nhúng nguyên một <code>cancelCtx</code> ở trong, gắn thêm mốc <code>deadline time.Time</code> và con trỏ <code>timer *time.Timer</code>. Nếu hạn mới dài hơn hạn của Cha, Go thông minh không thèm tạo đồng hồ thừa mà dùng luôn hạn của Cha!<br>
+      4. <a class="ve-term" href="concepts/four-ctx-types.html#sec-value" data-term="valuectx">valueCtx</a>: Chỉ giữ đúng 2 ô <code>key, val any</code> + con trỏ trỏ lên Cha. Tra cứu <code>Value(k)</code> là vòng lặp leo ngược lên từng bậc cha!</p>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip warn">Chìa khóa thị giác Q1</span>
+      <p><b>Dữ liệu <code>Value()</code> được tìm bằng cách "Con ngước mắt hỏi ngược lên Cha"</b>, còn <b>Lệnh hủy <code>cancel()</code> được truyền bằng cách "Cha cầm sổ <code>children</code> gọi điện ép từng đứa Con đóng ống <code>close(done)</code>"</b> — Con không hề giữ chìa khóa của Cha nên không bao giờ làm sập ngược lên trên (<a class="ve-term" href="concepts/four-ctx-types.html#sec-oneway" data-term="parent-child">One-way Parent-to-Child</a>)!</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-q1-stdlib">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 370" role="img" aria-label="4 bước hoạt động bên trong bộ tứ emptyCtx, valueCtx, cancelCtx và timerCtx khi đăng ký con, tra cứu Value và kích hoạt close(done)">
+          <path class="ve-e" data-s="0 1" d="M235 120H285"/>
+          <path class="ve-e" data-s="0 1 2" d="M565 120H625"/>
+          <path class="ve-e is-hot" data-s="2" d="M770 76V38H425V76"/>
+          <path class="ve-e is-hot" data-s="3" d="M425 168V238"/>
+          <path class="ve-e" data-s="4" d="M625 282H565"/>
+
+          <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M770 76V38H425V76'); --dur: 950ms"/>
+          <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M425 168V238'); --dur: 800ms"/>
+
+          <g class="ve-n" data-s="0 1 2">
+            <rect class="sh" x="20" y="76" width="215" height="92" rx="6"/>
+            <text x="127" y="110">1. emptyCtx (Gốc)</text>
+            <text class="sub" x="127" y="138">Background() · 0 byte</text>
+          </g>
+
+          <g class="ve-n is-key" data-s="0 1 2 3 4">
+            <rect class="sh" x="285" y="76" width="280" height="92" rx="6"/>
+            <text x="425" y="110">2. cancelCtx Cha</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="425" y="138">children: {timerCtx_Con}</text>
+              <text class="sub" data-s="3" x="425" y="138">⚡ close(done) → Hủy hết Con!</text>
+              <text class="sub" data-s="4" x="425" y="138">✓ Cha vẫn sống khi Con tự tắt</text>
+            </g>
+          </g>
+
+          <g class="ve-n" data-s="0 1 2">
+            <rect class="sh" x="625" y="76" width="290" height="92" rx="6"/>
+            <text x="770" y="110">3. valueCtx (Bọc thêm)</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="770" y="138">key: tenantKey · val: "VIP"</text>
+              <text class="sub" data-s="2" x="770" y="138">Value(k): Lật ngược lên Cha!</text>
+            </g>
+          </g>
+
+          <g class="ve-n" data-s="0 1 4">
+            <rect class="sh" x="285" y="238" width="280" height="96" rx="6"/>
+            <text x="425" y="272">4. timerCtx Con (500ms)</text>
+            <text class="sub" x="425" y="300">Nhúng cancelCtx + *time.Timer</text>
+          </g>
+          <g class="ve-at slot-risk" data-s="3">
+            <rect x="285" y="238" width="280" height="96" rx="6"/>
+            <text x="425" y="272">✕ Bị Cha kéo hủy tức thì!</text>
+            <text x="425" y="300">Gỡ luôn *time.Timer khỏi RAM</text>
+          </g>
+
+          <g class="ve-at slot-ok" data-s="4">
+            <rect x="625" y="238" width="290" height="96" rx="6"/>
+            <text x="770" y="272">Con tự gọi cancel() riêng</text>
+            <text x="770" y="300">Chỉ xóa tên khỏi sổ của Cha!</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/4">Cấu trúc nối dây: Khi tạo timerCtx Con từ một chuỗi có cancelCtx Cha ở trên, hàm propagateCancel() leo ngược lên tìm tổ tiên cancelCtx gần nhất để đăng ký Con vào map children của Cha.</li>
+          <li data-n="2/4">Chiều đọc dữ liệu Value() (Từ dưới lên trên): valueCtx không lưu map mà tạo thành một danh sách liên kết đơn chỉ ngược lên Cha. Nhờ bất biến (immutable), 100 goroutine cùng đọc Value() không cần bất kỳ ổ khóa Mutex nào!</li>
+          <li data-n="3/4">Chiều hủy khi Cha nổ (Từ trên xuống dưới): Khi Cha gọi cancel(), nó khóa mu, đóng kênh close(done), duyệt hết map children gọi child.cancel() đệ quy xuống mọi tầng dưới rồi gán children = nil để giải phóng bộ nhớ.</li>
+          <li data-n="4/4">Vì sao Con hủy không ảnh hưởng Cha (Cô lập phạm vi lỗi — Blast Radius Isolation): Một hàm con chỉ được phép giới hạn chặt thêm phạm vi của chính nó (ví dụ gọi Redis phụ với timeout 50ms); nếu Redis phụ lỗi hoặc xong sớm, Con gọi cancel() chỉ tự đóng ống của Con và gỡ tên khỏi map children của Cha để tránh rò rỉ RAM, giữ nguyên request chính chạy tiếp!</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước Q1">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Kênh <code>done</code> trong <code>cancelCtx</code> được cấp phát lười (lazy allocation qua <code>atomic.Value</code>): nếu không goroutine nào gọi <code>ctx.Done()</code>, Go thậm chí không tốn RAM tạo channel!</figcaption>
+    </figure>
+
+    <details>
+      <summary>Xem cấu trúc thật sự (rút gọn dễ đọc) của 4 struct trong <code>src/context/context.go</code></summary>
+      <pre><code>// 1. emptyCtx: 0 byte, không bao giờ hủy
+type emptyCtx struct{}
+
+// 2. cancelCtx: Trái tim của cơ chế phát loa hủy
+type cancelCtx struct {
+    Context                         // Trỏ ngược lên Cha
+    mu       sync.Mutex             // Bảo vệ các trường bên dưới
+    done     atomic.Value           // Chứa chan struct{}, tạo lười, hủy bằng close(d)
+    children map[canceler]struct{}  // Danh sách các Con cần kéo hủy theo; gán nil khi đã hủy
+    err      error                  // Canceled hoặc DeadlineExceeded
+}
+
+// 3. timerCtx: Tái sử dụng cancelCtx + gắn thêm đồng hồ
+type timerCtx struct {
+    cancelCtx
+    timer    *time.Timer // Khi hết giờ sẽ tự gọi timerCtx.cancel()
+    deadline time.Time
+}
+
+// 4. valueCtx: Một mắt xích đơn lẻ (key, val), KHÔNG dùng map!
+type valueCtx struct {
+    Context
+    key, val any
+}</code></pre>
+    </details>
+  </section>
+
+  <section id="q2">
+    <div class="sec-head">
+      <p class="ve-label caps">Câu hỏi 2</p>
+      <h2>Tại sao lan truyền hạn chót và tín hiệu hủy xuyên dịch vụ (Cross-Service Propagation) là sống còn trong lưới 30+ Go Microservices khi Database bị chậm cục bộ?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip risk">Tình huống Đám Cháy Nhỏ Biến Thành Sập Toàn Hệ Thống</span>
+      <p>Trong một <a class="ve-term" href="concepts/microservice-mesh-cascade.html#sec-mesh" data-term="mesh">Microservice Mesh</a> 30 dịch vụ Go, chỉ một bảng khuyến mãi trong Database bị thiếu Index làm truy vấn chậm từ 10 ms lên 2 giây. Người dùng ngoài mặt tiền chỉ chờ <b>500 ms</b> là tắt hoặc tự động bấm <b>Thử lại (Retry)</b>.<br>
+      Nếu các dịch vụ ở giữa <b>không truyền tiếp hạn chót và tín hiệu hủy qua mạng</b>, mỗi request đã chết ở tầng ngoài vẫn tiếp tục sinh sôi ở các tầng dưới thành <a class="ve-term" href="concepts/microservice-mesh-cascade.html#sec-zombie" data-term="zombie-work">Zombie Work</a>, cộng hưởng với <a class="ve-term" href="concepts/microservice-mesh-cascade.html#sec-storm" data-term="retry-storm">Bão Retry</a> hút cạn sạch 100% Connection Pool của Database và Thread/Goroutine của toàn bộ 30 dịch vụ!</p>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip warn">Chìa khóa thị giác Q2</span>
+      <p><b>Không truyền Context hủy qua mạng giống như khách đã hủy tiệc mà bếp vẫn khóa hết 100 lò nướng để nấu đồ đổ đi</b> — khách mới bước vào không còn lấy 1 chiếc lò trống!</p>
+    </div>
+
+    <h3>Mô phỏng trực tiếp: Bật / Tắt lan truyền hủy khi Database bị chậm và Khách bấm Retry</h3>
+    <figure id="fig-q2-live">
+      <div id="q2-mesh-mount"></div>
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 920 190" role="img" aria-label="Biểu đồ so sánh mức độ chiếm dụng bể kết nối Database tối đa 100 kết nối khi tắt so với khi bật truyền Context hủy xuyên dịch vụ">
+          <text class="svg-title" x="20" y="32">Không truyền hủy: Khe DB bị Zombie giữ</text>
+          <text id="q2-bad-lbl" class="svg-mono" x="900" y="32" text-anchor="end"></text>
+          <rect class="bar-bg" x="20" y="46" width="880" height="28" rx="4"/>
+          <rect id="q2-bar-bad" class="bar-risk" x="20" y="46" width="700" height="28" rx="4"/>
+
+          <text class="svg-title" x="20" y="108">Có truyền Deadline &amp; Hủy xuyên mạng</text>
+          <text id="q2-good-lbl" class="svg-mono" x="900" y="108" text-anchor="end"></text>
+          <rect class="bar-bg" x="20" y="122" width="880" height="28" rx="4"/>
+          <rect id="q2-bar-good" class="bar-ok" x="20" y="122" width="220" height="28" rx="4"/>
+
+          <text id="q2-note" class="svg-sub" x="20" y="174"></text>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Mô hình minh họa (illustrative): Giả định truy vấn lỗi kéo dài 2.5 giây nhưng hạn chờ của khách là 0.5 giây. Khi truyền hủy đúng, thời gian giữ kết nối bị cắt từ 2.5s xuống tối đa 0.5s (giảm 5 lần tải tích tụ!).</figcaption>
+    </figure>
+
+    <div class="interview-box">
+      <span class="chip ok">Chốt hạ phỏng vấn Q2</span>
+      <h3>4 cơ chế sụp đổ dây chuyền được chặn đứng nhờ Cross-Service Propagation</h3>
+      <ul>
+        <li><b>1. Diệt trừ Zombie Work:</b> Ngắt ngay các tính toán CPU, serializing JSON và fan-out RPCs ở các tầng sâu ngay khi người gọi ban đầu đã từ bỏ.</li>
+        <li><b>2. Bảo vệ DB Connection Pool &amp; Row Locks:</b> Giải phóng kết nối và khóa dòng trong PostgreSQL/MySQL ở đúng mốc hạn chót (500ms) thay vì để truy vấn thây ma ôm cứng 30 giây.</li>
+        <li><b>3. Chặn khuếch đại tải do Retry (Retry Amplification):</b> Đảm bảo lần thử trước đã thực sự chết và trả lại tài nguyên trước khi lần Retry tiếp theo chạm tới Database.</li>
+        <li><b>4. Load Shedding sớm ở tầng sâu:</b> Nếu dịch vụ thứ 4 nhìn thấy <code>time.Until(deadline) &lt; 2ms</code>, nó chủ động trả lỗi <code>DeadlineExceeded</code> ngay tại cửa mà không cần đánh thức tầng thứ 5 hay Database.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="q3">
+    <div class="sec-head">
+      <p class="ve-label caps">Câu hỏi 3</p>
+      <h2>Truy vết chi tiết chuyện gì xảy ra qua chuỗi API Gateway → gRPC Authz Service → pgx PostgreSQL khi khách ngắt kết nối ở mili-giây thứ 50 của một cuộc gọi 500ms?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip info">Hành trình một cú dập máy truyền qua 3 giao thức mạng khác hẳn nhau</span>
+      <p>Lúc <code>t = 0 ms</code>: Khách gửi request vào <b>API Gateway</b> (hạn tổng 500 ms). Gateway gọi sang <b>gRPC Authz Service</b> kèm tiêu đề <a class="ve-term" href="concepts/grpc-http2-pgx-cancel.html#sec-grpctimeout" data-term="grpc-timeout">grpc-timeout: 495m</a>. Dịch vụ Authz tạo một <code>timerCtx</code> 495 ms từ tiêu đề đó rồi gọi <code>pgxPool.Query(ctx, sql)</code> xuống <b>PostgreSQL</b>.<br>
+      Đúng <b><code>t = 50 ms</code></b>: Khách hàng đột ngột mất sóng hoặc đóng tab trình duyệt! Hãy bấm <b>Play</b> trên sơ đồ dưới đây để theo dõi từng bánh răng chuyển động từ mili-giây thứ 50 đến 53:</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-q3-trace">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 370" role="img" aria-label="Truy vết 5 bước hủy xuyên tầng ở mốc 50ms: TCP RST vào Gateway, HTTP/2 RST_STREAM sang gRPC Authz, và kết nối TCP phụ CancelRequest của pgx xuống PostgreSQL">
+          <path class="ve-e" data-s="1" d="M210 105H255"/>
+          <path class="ve-e" data-s="1" d="M465 105H510"/>
+          <path class="ve-e" data-s="1" d="M710 105H750"/>
+
+          <path class="ve-e is-hot" data-s="2" d="M210 125H255"/>
+          <path class="ve-e is-hot" data-s="3" d="M465 125H510"/>
+          <path class="ve-e is-hot" data-s="4 5" d="M610 162V262H837V162"/>
+
+          <circle class="ve-tok" data-s="1" r="6" style="offset-path: path('M115 105H837'); --dur: 1100ms"/>
+          <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M115 125H360'); --dur: 700ms"/>
+          <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M360 125H610'); --dur: 700ms"/>
+          <circle class="ve-tok" data-s="4" r="6" style="offset-path: path('M610 162V262H837V162'); --dur: 1150ms"/>
+
+          <g class="ve-n" data-s="0 1 2">
+            <rect class="sh" x="20" y="68" width="190" height="94" rx="6"/>
+            <text x="115" y="102">1. Client Browser</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="115" y="130">Mở kết nối TCP</text>
+              <text class="sub" data-s="1" x="115" y="130">t=0ms: Gửi HTTP</text>
+              <text class="sub" data-s="2" x="115" y="130">⚡ t=50ms: TCP RST!</text>
+            </g>
+          </g>
+
+          <g class="ve-n" data-s="0 1 2 3">
+            <rect class="sh" x="255" y="68" width="210" height="94" rx="6"/>
+            <text x="360" y="102">2. Go API Gateway</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="360" y="130">net/http + gRPC stub</text>
+              <text class="sub" data-s="1" x="360" y="130">Gửi grpc-timeout:495m</text>
+              <text class="sub" data-s="2" x="360" y="130">Đóng r.Context()!</text>
+              <text class="sub" data-s="3" x="360" y="130">⚡ Bắn RST_STREAM!</text>
+            </g>
+          </g>
+
+          <g class="ve-n is-key" data-s="0 1 3 4">
+            <rect class="sh" x="510" y="68" width="200" height="94" rx="6"/>
+            <text x="610" y="102">3. gRPC Authz + pgx</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="610" y="130">Giữ PID + SecretKey</text>
+              <text class="sub" data-s="1" x="610" y="130">Chạy SQL trên ống #1</text>
+              <text class="sub" data-s="3" x="610" y="130">ctx.Done() mở khóa!</text>
+              <text class="sub" data-s="4" x="610" y="130">⚡ Quay số ống TCP #2</text>
+            </g>
+          </g>
+
+          <g class="ve-n" data-s="0 1 4 5">
+            <rect class="sh" x="750" y="68" width="175" height="94" rx="6"/>
+            <text x="837" y="102">4. PostgreSQL</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="837" y="130">Backend Worker</text>
+              <text class="sub" data-s="1" x="837" y="130">Đang quét bảng...</text>
+              <text class="sub" data-s="4" x="837" y="130">Nhận gói hủy!</text>
+              <text class="sub" data-s="5" x="837" y="130">✓ Hủy SQL ở 53ms!</text>
+            </g>
+          </g>
+
+          <g class="ve-at slot-warn" data-s="4">
+            <rect x="200" y="274" width="580" height="68" rx="6"/>
+            <text x="490" y="302">Đường dây nóng Out-of-Band: TCP #2 gửi CancelRequest</text>
+            <text x="490" y="326">Kèm đúng (Backend PID + SecretKey) vì ống #1 đang bận!</text>
+          </g>
+
+          <g class="ve-at slot-ok" data-s="5">
+            <rect x="190" y="274" width="600" height="68" rx="6"/>
+            <text x="490" y="302">✓ Tiết kiệm trọn 447 ms CPU &amp; nhả khóa DB tức thì!</text>
+            <text x="490" y="326">Postgres trả mã lỗi SQLSTATE 57014 · Authz trả codes.Canceled</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/5">t = 0 ms — Nối dây &amp; Truyền hạn chót: Gateway gọi gRPC Authz kèm metadata "grpc-timeout: 495m". Server Authz giải mã con số này thành context.WithTimeout(ctx, 495ms) và đưa xuống pgx chạy câu truy vấn nặng trên Kết nối TCP #1.</li>
+          <li data-n="2/5">t = 50 ms — Khách rớt mạng (TCP RST / FIN): Gói tin RST đập vào socket của Gateway. Goroutine đọc nền (conn.backgroundRead) trong net/http phát hiện EOF/RST liền gọi cancel() đóng r.Context() của request đó.</li>
+          <li data-n="3/5">t = 51 ms — Xuyên qua gRPC bằng HTTP/2 RST_STREAM: Vì r.Context() là Cha của cuộc gọi gRPC, gRPC client transport lập tức ghi một khung HTTP/2 RST_STREAM với mã lỗi CANCEL chỉ riêng cho Stream ID đó (các RPC khác đi chung ống TCP vẫn chạy bình thường!).</li>
+          <li data-n="4/5">t = 52 ms — Tuyệt chiêu Out-of-Band của pgx: Authz nhận RST_STREAM liền đóng stream ctx. Bộ canh hủy của pgx thức dậy: vì giao thức dây PostgreSQL không đọc socket #1 khi đang thực thi SQL, pgx mở một Kết nối TCP #2 mới toanh gửi gói 16-byte CancelRequest chứa (PID + SecretKey) tới Postmaster!</li>
+          <li data-n="5/5">t = 53 ms — Giải phóng hoàn toàn từ đáy lên đỉnh: Postmaster xác thực đúng SecretKey liền bắn tín hiệu hủy nội bộ vào Backend PID đó. Câu SQL dừng ngay tại chỗ (lỗi 57014 query_canceled), rollback sạch sẽ, nhả khóa dòng, tiết kiệm 447 ms tài nguyên cho cả cụm!</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước Q3">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Hai cơ chế bảo hiểm song hành: <a class="ve-term" href="concepts/grpc-http2-pgx-cancel.html#sec-rst" data-term="rst-stream">RST_STREAM</a> lo việc hủy chủ động tức thì ở 50ms; còn <code>grpc-timeout</code> là dây an toàn dự phòng ở 500ms lỡ gói RST bị thất lạc trên mạng!</figcaption>
+    </figure>
+
+    <div class="story-banner">
+      <span class="chip ok">Tiếp tục hành trình</span>
+      <p>Mời bạn bấm sang <b><a href="q4-q7.html">Phần 2: Các cái bẫy thực chiến Q4 – Q7 →</a></b> để xem vì sao trả mã <code>202 Accepted</code> làm mất sạch log kiểm toán, vì sao cấm dùng chuỗi chữ làm key <code>WithValue</code>, và hai lỗi <code>context</code> mà các công cụ AI viết code mắc phải mỗi ngày!</p>
+    </div>
+  </section>
+</main>
+<script src="assets/glossary.js"></script>
+<script>
+(function () {
+  var mount = document.getElementById("q2-mesh-mount");
+  if (!mount) return;
+  mount.innerHTML =
+    '<div class="live-controls">' +
+      '<label>1. Lượng đơn bị dính bảng DB chậm <span class="val-readout" id="q2-v-rps">20 đơn/s</span>' +
+        '<input id="q2-in-rps" type="range" min="5" max="60" step="5" value="20"></label>' +
+      '<label>2. Số lần App tự bấm Retry khi quá 500ms <span class="val-readout" id="q2-v-ret">3 lần</span>' +
+        '<input id="q2-in-ret" type="range" min="0" max="5" step="1" value="3"></label>' +
+    '</div>';
+
+  var iRps = document.getElementById("q2-in-rps");
+  var iRet = document.getElementById("q2-in-ret");
+
+  function upd() {
+    var rps = Number(iRps.value);
+    var ret = Number(iRet.value);
+    document.getElementById("q2-v-rps").textContent = rps + " đơn/s";
+    document.getElementById("q2-v-ret").textContent = ret + " lần thử thêm";
+
+    var totalAttemptsPerSec = rps * (1 + ret);
+    var badConns = Math.round(totalAttemptsPerSec * 2.5);
+    var goodConns = Math.round(rps * 0.5);
+
+    document.getElementById("q2-bad-lbl").textContent =
+      badConns >= 100 ? ("✕ " + badConns + " khe cần dùng → VỠ POOL 100/100!") : (badConns + " / 100 khe");
+    document.getElementById("q2-good-lbl").textContent =
+      "✓ Chỉ chiếm ~" + Math.min(100, goodConns) + " / 100 khe";
+
+    var wBad = Math.max(12, Math.min(880, Math.round((badConns / 120) * 880)));
+    var wGood = Math.max(10, Math.min(880, Math.round((goodConns / 120) * 880)));
+    document.getElementById("q2-bar-bad").setAttribute("width", String(wBad));
+    document.getElementById("q2-bar-good").setAttribute("width", String(wGood));
+
+    document.getElementById("q2-note").textContent =
+      badConns >= 100
+        ? "✕ Cả 30 service tê liệt vì cạn sạch 100 khe DB bởi các đơn Zombie cũ chưa hủy!"
+        : "Kéo thử số đơn chậm hoặc số lần Retry tăng nhẹ để thấy hiệu ứng nhân tải.";
+  }
+
+  iRps.addEventListener("input", upd);
+  iRet.addEventListener("input", upd);
+  upd();
+})();
+</script>
+</body>
+</html>

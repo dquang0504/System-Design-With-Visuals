@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 6 · Unbuffered Channel, Goroutine Leak, goleak và pprof</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .sim-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px 16px;
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    margin-bottom: 12px;
+  }
+  .sim-bar button {
+    font: 600 12.5px var(--font-mono);
+    padding: 7px 12px;
+    border-radius: var(--r-1);
+    border: 1px solid var(--border-bright);
+    background: var(--bg);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .sim-bar button.primary { background: var(--accent-dim); border-color: var(--accent); }
+  .svg-h { fill: var(--text); font: 600 15px var(--font-body); }
+  .svg-m { fill: var(--text-dim); font: 500 14px var(--font-mono); }
+  .c-ok { fill: color-mix(in srgb, var(--ok) 18%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  .c-risk { fill: color-mix(in srgb, var(--risk) 20%, var(--surface)); stroke: var(--risk); stroke-width: 2; }
+  @media print { .sim-bar { display: none; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="9 trang phụ giải thích thuật ngữ">
+    <a href="g-m-p.html">1. G-M-P</a>
+    <a href="run-queues.html">2. Hàng đợi</a>
+    <a href="stack-context-switch.html">3. Stack &amp; Context switch</a>
+    <a href="netpoll-syscall.html">4. Netpoll &amp; Syscall</a>
+    <a href="gomaxprocs-cfs.html">5. GOMAXPROCS &amp; CFS</a>
+    <a href="channel-leak.html" aria-current="page">6. Leak &amp; Channel</a>
+    <a href="preemption-stw.html">7. Preemption &amp; STW</a>
+    <a href="cgo-lockosthread.html">8. cgo &amp; LockOSThread</a>
+    <a href="worker-pool-backpressure.html">9. Worker pool</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-chan">
+    <p class="eyebrow">Trang phụ nền tảng 6 / 9 · Sát thủ thầm lặng làm sập Pod Go lúc nửa đêm</p>
+    <h1>Unbuffered Channel bắt <span class="num">trao tận tay</span>; khách bỏ về trước là đầu bếp đứng ôm mâm thức ăn <span class="num">mãi mãi</span></h1>
+    <p class="lead">Bộ dọn rác (GC) của Go tự động dọn biến không dùng, nhưng <b>GC không bao giờ dám xóa một Goroutine đang đứng chờ gửi Channel</b>!</p>
+  </header>
+
+  <div class="story-banner" id="sec-leak">
+    <span class="chip risk">Cơ chế "Trao tay" vs "Có khay đệm" &amp; Chuông báo hủy Context</span>
+    <p>• <b>Unbuffered Channel (<code>make(chan T)</code> — 0 ô đệm):</b> Giống luật trao tay trực tiếp — người bưng món phải chạm tay người nhận thì mới được buông mâm! Nếu người nhận hết kiên nhẫn bỏ về sớm (vì hết giờ <a class="ve-term" href="channel-leak.html#sec-ctx" data-term="ctx">context.Context</a> timeout), anh đầu bếp bưng mâm ra đứng hóa đá tại chỗ tới tận khi nhà hàng sập (<b id="sec-oom">OOMKilled</b>)!<br>
+    • <b>Tại sao tốn RAM khủng khiếp dù 1 goroutine chỉ 2 KB?</b> Vì trên tay anh đầu bếp đang bưng theo cả <b>mâm nguyên liệu (biến payload 256 KB – 2 MB bắt qua closure)</b> — chừng nào đầu bếp còn sống, GC coi toàn bộ mâm đó là tài sản đang dùng nên cấm thu hồi!<br>
+    • <b>Buffered Channel (<code>make(chan T, 1)</code> — 1 ô đệm):</b> Đặt sẵn 1 chiếc khay trống trên quầy. Khách bỏ về rồi thì đầu bếp vẫn đặt mâm lên khay được để đi về nghỉ; sau đó cả chiếc khay lẫn mâm thừa không ai giữ nữa sẽ được GC quét sạch!</p>
+  </div>
+
+  <section id="sec-ctx">
+    <div class="sec-head">
+      <p class="ve-label caps">Mô phỏng trực tiếp</p>
+      <h2>Thử cho 10 vị khách bỏ về sớm ở chế độ Không đệm vs Có 1 ô đệm</h2>
+    </div>
+
+    <figure id="fig-leak-sim">
+      <div id="lk-mount"></div>
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 880 215" role="img" aria-label="Mô phỏng số goroutine bị rò rỉ và lượng RAM bị giam giữ khi khách timeout trên unbuffered channel so với buffered channel size 1">
+          <g id="lk-layer"></g>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Bấm nút gửi 10 request timeout ở chế độ Unbuffered để thấy số đầu bếp hóa đá cộng dồn mãi không bao giờ giảm!</figcaption>
+    </figure>
+  </section>
+
+  <section id="sec-goleak">
+    <div class="sec-head">
+      <p class="ve-label caps">Hai máy dò bắt bệnh</p>
+      <h2>Làm sao bắt sống Goroutine Leak bằng <code>goleak</code> và <code>pprof</code>?</h2>
+    </div>
+    <div class="ve-table" id="sec-pprof">
+      <table>
+        <thead>
+          <tr>
+            <th>Công cụ</th>
+            <th>Cách hoạt động dễ hiểu</th>
+            <th>Câu lệnh thực chiến</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><b>uber-go/goleak</b> (Ở bước chạy Test CI)</td>
+            <td>Cuối mỗi bài Unit Test, điểm danh xem trong bếp còn anh đầu bếp nào chưa về nhà không. Còn sót 1 người là báo ĐỎ fail test ngay!</td>
+            <td><code>defer goleak.VerifyNone(t)</code></td>
+          </tr>
+          <tr>
+            <td><b>net/http/pprof</b> (Trên máy chủ thật)</td>
+            <td>Chụp X-quang danh sách toàn bộ goroutine đang đứng kẹt ở dòng code nào (ví dụ 5.000 người cùng kẹt ở <code>chan send</code> dòng 42).</td>
+            <td><code>go tool pprof -base t1.pb t2.pb</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<script src="../assets/glossary.js"></script>
+<script>
+(function () {
+  var mount = document.getElementById("lk-mount");
+  var layer = document.getElementById("lk-layer");
+  if (!mount || !layer) return;
+
+  mount.innerHTML =
+    '<div class="sim-bar">' +
+      '<button type="button" class="primary" id="btn-unbuf">✕ Gửi 10 đơn Timeout (Unbuffered chan)</button>' +
+      '<button type="button" id="btn-buf">✓ Gửi 10 đơn Timeout (Buffered cap = 1)</button>' +
+      '<button type="button" id="btn-rst">↺ Dọn kho (Reset)</button>' +
+    '</div>';
+
+  var leaked = 0;
+  var msg = "Kho đang sạch: 0 goroutine bị kẹt.";
+
+  function draw() {
+    var ramMB = (leaked * 0.5).toFixed(1);
+    var cls = leaked > 0 ? "c-risk" : "c-ok";
+    layer.innerHTML =
+      '<text class="svg-h" x="30" y="34">' + msg + '</text>' +
+      '<rect class="' + cls + '" x="30" y="56" width="390" height="125" rx="8"/>' +
+      '<text class="svg-h" x="225" y="96" text-anchor="middle">Goroutine đang kẹt vĩnh viễn</text>' +
+      '<text class="svg-m" x="225" y="136" text-anchor="middle">' + leaked + ' đầu bếp hóa đá ở chan send</text>' +
+
+      '<rect class="' + cls + '" x="460" y="56" width="390" height="125" rx="8"/>' +
+      '<text class="svg-h" x="655" y="96" text-anchor="middle">Bộ nhớ Heap bị giam (GC bất lực)</text>' +
+      '<text class="svg-m" x="655" y="136" text-anchor="middle">' + ramMB + ' MB (Mỗi đơn giữ 512 KB)</text>';
+  }
+
+  document.getElementById("btn-unbuf").addEventListener("click", function () {
+    leaked += 10;
+    msg = "✕ Khách đã timeout bỏ về! Thêm 10 đầu bếp đứng kẹt mãi mãi vì không có người nhận tay!";
+    draw();
+  });
+
+  document.getElementById("btn-buf").addEventListener("click", function () {
+    msg = "✓ Có sẵn 1 ô khay trống (cap=1): Cả 10 đầu bếp đặt mâm xuống khay rồi thoát ngay (+0 leak)!";
+    draw();
+  });
+
+  document.getElementById("btn-rst").addEventListener("click", function () {
+    leaked = 0;
+    msg = "Đã khởi động lại bếp: 0 goroutine bị kẹt.";
+    draw();
+  });
+
+  draw();
+})();
+</script>
+</body>
+</html>

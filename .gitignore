@@ -1,0 +1,7 @@
+node_modules/
+.agents/skills/visual-explainer/node_modules/
+.agents/skills/visual-explainer/package-lock.json
+*.sheet.png
+*.sheet-*.png
+.DS_Store
+Thumbs.db

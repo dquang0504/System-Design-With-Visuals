@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 8 · Cầu nối cgo, LockOSThread và Linux Network Namespace</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="9 trang phụ giải thích thuật ngữ">
+    <a href="g-m-p.html">1. G-M-P</a>
+    <a href="run-queues.html">2. Hàng đợi</a>
+    <a href="stack-context-switch.html">3. Stack &amp; Context switch</a>
+    <a href="netpoll-syscall.html">4. Netpoll &amp; Syscall</a>
+    <a href="gomaxprocs-cfs.html">5. GOMAXPROCS &amp; CFS</a>
+    <a href="channel-leak.html">6. Leak &amp; Channel</a>
+    <a href="preemption-stw.html">7. Preemption &amp; STW</a>
+    <a href="cgo-lockosthread.html" aria-current="page">8. cgo &amp; LockOSThread</a>
+    <a href="worker-pool-backpressure.html">9. Worker pool</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-cgo">
+    <p class="eyebrow">Trang phụ nền tảng 8 / 9 · Khi Bếp Go bước ra thế giới bên ngoài của C và Linux Kernel</p>
+    <h1>cgo bắt đổi sang <span class="num">bàn lớn của C</span> mỗi lần gọi, còn LockOSThread là <span class="num">sợi xích</span> giữ phiếu không nhảy sang đầu bếp khác</h1>
+    <p class="lead">Trang này cung cấp nền tảng cho câu hỏi Trade-off <b>T2</b> (<code>cgo</code> ở 50k RPS) và <b>T3</b> (<code>LockOSThread</code> trong Tailscale/CNI).</p>
+  </header>
+
+  <div class="story-banner">
+    <span class="chip warn">1. Tại sao gọi hàm C qua cgo không rẻ như gọi hàm Go thông thường?</span>
+    <p>Hàm C không hiểu chiếc bàn xếp tý hon 2 KB của Go — nếu hàm C xài quá 2 KB nó sẽ ghi đè hỏng bộ nhớ ngay! Vì thế mỗi khi bạn gọi <code>C.compress()</code>, Go phải làm một loạt thủ tục biên giới:<br>
+    1. Tạm khóa sổ lịch trình (<code>entersyscall</code>) để báo cho quản lý <a class="ve-term" href="netpoll-syscall.html#sec-sysmon" data-term="sysmon">sysmon</a> canh chừng.<br>
+    2. Chuyển con trỏ Stack từ bàn 2 KB của goroutine sang chiếc bàn khổng lồ 8 MB của chính anh Đầu bếp OS Thread (gọi là stack <code>g0</code>).<br>
+    3. Chạy xong code C lại làm thủ tục nhập cảnh ngược về (<code>exitsyscall</code>) xin lại Quầy P!</p>
+  </div>
+
+  <div class="story-banner" id="sec-lockthread">
+    <span class="chip info">2. LockOSThread và Căn phòng mạng riêng (Network Namespace)</span>
+    <p>Bình thường, một tờ phiếu <code>G</code> nấu dở ở Đầu bếp <code>M1</code> lúc sau có thể được Đầu bếp <code>M2</code> bốc lên nấu tiếp — miễn xong món là được. Nhưng trong Linux có những trạng thái <b>dính liền với cơ thể anh Đầu bếp <code>M</code></b>, điển hình là <b id="sec-netns">Network Namespace</b> (mỗi container hay VPN có một phòng dây mạng riêng, dùng lệnh <code>setns</code> để bước vào phòng).<br>
+    Lệnh <code>runtime.LockOSThread()</code> ra lệnh: <b>"Xích chặt tờ phiếu G này với anh Đầu bếp M hiện tại: G không được sang đầu bếp khác, và M này cũng cấm nhận bất kỳ tờ phiếu nào khác!"</b>.</p>
+  </div>
+
+  <figure class="ve-steps" id="fig-cgo-lock">
+    <div class="frame">
+      <svg class="ve-svg" viewBox="0 0 920 295" role="img" aria-label="Hành trình một lời gọi cgo chuyển từ stack 2KB của G sang stack 8MB của Thread M và cơ chế khóa 1-1 của LockOSThread">
+        <path class="ve-e" data-s="1 2" d="M275 100H335"/>
+        <path class="ve-e is-hot" data-s="2" d="M605 100H655"/>
+        <path class="ve-e" data-s="3" d="M275 224H655"/>
+
+        <circle class="ve-tok" data-s="1" r="6" style="offset-path: path('M275 100H335'); --dur: 700ms"/>
+        <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M335 100H655'); --dur: 900ms"/>
+        <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M275 224H655'); --dur: 950ms"/>
+
+        <g class="ve-n" data-s="0 1">
+          <rect class="sh" x="30" y="56" width="245" height="88" rx="6"/>
+          <text x="152" y="90">Code Go (Stack 2 KB)</text>
+          <text class="sub" x="152" y="118">Gọi hàm C.encrypt()</text>
+        </g>
+
+        <g class="ve-n is-key" data-s="0 1 2">
+          <rect class="sh" x="335" y="56" width="270" height="88" rx="6"/>
+          <text x="470" y="90">Trạm Hải Quan cgo (~90 ns)</text>
+          <text class="sub" x="470" y="118">Đổi sang g0 + entersyscall</text>
+        </g>
+
+        <g class="ve-n" data-s="0 2">
+          <rect class="sh" x="655" y="56" width="245" height="88" rx="6"/>
+          <text x="777" y="90">Thư viện C chạy trên M</text>
+          <text class="sub" x="777" y="118">Giữ chặt M · Không bị ngắt</text>
+        </g>
+
+        <g class="ve-n is-key" data-s="0 3">
+          <rect class="sh" x="30" y="180" width="245" height="88" rx="6"/>
+          <text x="152" y="214">LockOSThread() bật</text>
+          <text class="sub" x="152" y="242">G1 khóa độc quyền với M1</text>
+        </g>
+
+        <g class="ve-n" data-s="0 3">
+          <rect class="sh" x="655" y="180" width="245" height="88" rx="6"/>
+          <text x="777" y="214">Phòng Mạng Netns A</text>
+          <text class="sub" x="777" y="242">An toàn, không lây nhiễm</text>
+        </g>
+      </svg>
+    </div>
+    <div class="ve-player">
+      <ol class="ve-cap">
+        <li data-n="1/3">Bước qua trạm cgo: Mỗi lệnh gọi C tuy chỉ tốn ~60–100 ns phí chuyển bàn, nhưng lặp lại hàng trăm nghìn lần mỗi giây ở Proxy sẽ cộng dồn thành gánh nặng đáng kể.</li>
+        <li data-n="2/3">Nguy cơ phình Thread trong C: Khi hàm C chạy lâu quá 20 µs, sysmon phải tách Quầy P sang Thread khác, làm tổng số OS Thread tăng tuyến tính theo số lệnh C đang chạy song song.</li>
+        <li data-n="3/3">Khi nào dùng LockOSThread: Chỉ dùng quanh các đoạn đổi trạng thái cấp OS Thread như setns(), OpenGL hoặc Windows COM; tuyệt đối không bật tràn lan cho tác vụ thường kẻo đánh mất sức mạnh M:N của Go!</li>
+      </ol>
+      <button data-go="-1" aria-label="Bước trước">←</button>
+      <button data-play>Play</button>
+      <input type="range" min="0" value="0" aria-label="Bước">
+      <button data-go="1" aria-label="Bước tiếp">→</button>
+    </div>
+    <figcaption><span class="fig-n"></span>Mẹo chuyên gia: Nếu một thread đã bị đổi trạng thái hệ điều hành mà không khôi phục chắc chắn được, hãy thoát goroutine mà không gọi <code>UnlockOSThread()</code> để Go hủy bỏ thread đó an toàn.</figcaption>
+  </figure>
+</main>
+<script src="../assets/glossary.js"></script>
+</body>
+</html>

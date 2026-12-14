@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 4 · HTTP 202 Accepted, Cái bẫy r.Context() và context.WithoutCancel</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .slot-ok rect { fill: color-mix(in srgb, var(--ok) 18%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  .slot-risk rect { fill: color-mix(in srgb, var(--risk) 22%, var(--surface)); stroke: var(--risk); stroke-width: 2; }
+  .slot-ok text, .slot-risk text { fill: var(--text); font: 600 14px var(--font-mono); text-anchor: middle; }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="7 trang phụ nền tảng Context">
+    <a href="four-ctx-types.html">1. 4 loại Context</a>
+    <a href="microservice-mesh-cascade.html">2. Lưới dịch vụ &amp; Retry</a>
+    <a href="grpc-http2-pgx-cancel.html">3. gRPC, RST &amp; pgx</a>
+    <a href="withoutcancel-detached.html" aria-current="page">4. HTTP 202 &amp; WithoutCancel</a>
+    <a href="withvalue-struct-key.html">5. Struct Key WithValue</a>
+    <a href="timer-leak-afterfunc.html">6. Timer Leak &amp; AfterFunc</a>
+    <a href="fanout-shield-60s.html">7. Fan-out &amp; Khiên chắn</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-202">
+    <p class="eyebrow">Trang phụ nền tảng 4 / 7 · Tai nạn kinh điển nhất khi chạy việc nền sau khi trả lời HTTP</p>
+    <h1>Ngay giây phút hàm HTTP Handler vừa <code>return</code>, Go tự động <span class="num">giật sập cầu dao</span> của <code>r.Context()</code>!</h1>
+    <p class="lead">Hiểu quy luật này sẽ giúp bạn giải trọn câu <b>Q4</b>, <b>Q7</b> và <b>Trade-off T1</b> mà không bao giờ làm mất dữ liệu Audit trên Production.</p>
+  </header>
+
+  <div class="story-banner" id="sec-withoutcancel">
+    <span class="chip warn">Ba sự lựa chọn khi muốn giao việc chạy nền (Async Audit Worker)</span>
+    <p>Giả sử khách bấm chuyển tiền xong, Quầy Lễ Tân trả mã <b><code>202 Accepted</code> ("Đã tiếp nhận!")</b> trong 5 ms để khách khỏi chờ, đồng thời giao cho một nhân viên hậu cần chạy nền ghi nhật ký kiểm toán (Compliance Audit) vào Database kèm theo nhãn <code>trace_id</code> và <code>tenant_id</code> trên phiếu:<br>
+    • <b>Cách 1 — Đưa thẳng <code>r.Context()</code> (HỎNG 100%):</b> Theo thiết kế của <code>net/http</code>, vừa chạy xong dòng cuối cùng của Handler là server tự động gọi <code>cancel()</code> lên <code>r.Context()</code> để dọn tài nguyên. Nhân viên hậu cần vừa mở kết nối DB ở mili-giây thứ 6 đã ăn ngay lỗi <code>context canceled</code> — mất sạch nhật ký kiểm toán!<br>
+    • <b>Cách 2 — Dùng <code>context.Background()</code> trắng tinh (MẤT DẤU VẾT):</b> Không bị hủy ngang, nhưng tờ bìa trắng tinh đã <b>vứt sạch mọi giấy ghi chú <code>trace_id</code>, <code>tenant_id</code>, OpenTelemetry span</b> gắn trên phiếu cũ!<br>
+    • <b>Cách 3 — Dùng <code>context.WithoutCancel(r.Context())</code> + Bọc thêm <code>WithTimeout(..., 5s)</code> (CHUẨN GO 1.21+):</b> Cắt đứt dây chuông hủy từ Lễ Tân nhưng <b>giữ nguyên vẹn 100% xấp giấy ghi chú <code>Value()</code></b>, và gắn thêm chiếc đồng hồ 5 giây mới để nhân viên hậu cần cũng không bị treo vĩnh viễn nếu DB sập!</p>
+  </div>
+
+  <figure class="ve-steps" id="fig-detach">
+    <div class="frame" id="sec-antipattern">
+      <svg class="ve-svg" viewBox="0 0 920 305" role="img" aria-label="Đối chiếu lỗi mất bản ghi Audit khi truyền trực tiếp r.Context() vào goroutine nền so với giải pháp dùng context.WithoutCancel kèm timeout riêng">
+        <rect class="ve-bnd" x="20" y="16" width="420" height="270" rx="6"/>
+        <text class="ve-bnd-t" x="36" y="40">SAI LẦM · ĐƯA THẲNG R.CONTEXT() VÀO GO</text>
+
+        <rect class="ve-bnd" x="475" y="16" width="425" height="270" rx="6"/>
+        <text class="ve-bnd-t" x="491" y="40">GO 1.21+ · WITHOUTCANCEL + TIMEOUT 5S</text>
+
+        <g class="ve-n" data-s="0 1">
+          <rect class="sh" x="45" y="62" width="370" height="78" rx="6"/>
+          <text x="230" y="94">Handler trả 202 Accepted ở t = 5ms</text>
+          <text class="sub" x="230" y="120">net/http tự động hủy r.Context() ngay!</text>
+        </g>
+
+        <g class="ve-at slot-risk" data-s="2 3">
+          <rect x="45" y="176" width="370" height="86" rx="6"/>
+          <text x="230" y="210">✕ Worker ghi DB ở t = 6ms bị cắt điện!</text>
+          <text x="230" y="238">Lỗi: context canceled → Mất log kiểm toán!</text>
+        </g>
+
+        <g class="ve-n is-key" data-s="0 1 3">
+          <rect class="sh" x="500" y="62" width="375" height="78" rx="6"/>
+          <text x="687" y="94">WithoutCancel(r.Context()) + Timeout 5s</text>
+          <text class="sub" x="687" y="120">Cắt dây hủy cha · Giữ trọn trace &amp; tenant</text>
+        </g>
+
+        <g class="ve-at slot-ok" data-s="3">
+          <rect x="500" y="176" width="375" height="86" rx="6"/>
+          <text x="687" y="210">✓ Ghi Audit thành công kèm đủ trace_id!</text>
+          <text x="687" y="238">Vẫn an toàn tự ngắt nếu DB treo quá 5 giây</text>
+        </g>
+      </svg>
+    </div>
+    <div class="ve-player">
+      <ol class="ve-cap">
+        <li data-n="1/3">Mốc 5ms: Handler gửi mã 202 Accepted về cho người dùng và thoát khỏi hàm ServeHTTP.</li>
+        <li data-n="2/3">Bẫy chết người (Bên trái): Ngay dòng defer nội bộ của net/http đóng luôn r.Context(). Goroutine nền chạy chậm hơn 1 mili-giây nên mọi lệnh gọi DB bên trong nó đều thất bại ngay tức khắc!</li>
+        <li data-n="3/3">Mẫu chuẩn (Bên phải): Tách dây hủy bằng context.WithoutCancel trước khi đẩy vào hàng đợi worker có giới hạn, đồng thời luôn bọc thêm context.WithTimeout mới (không bao giờ để một Context không có hạn chót đi gọi Database!).</li>
+      </ol>
+      <button data-go="-1" aria-label="Bước trước">←</button>
+      <button data-play>Play</button>
+      <input type="range" min="0" value="0" aria-label="Bước">
+      <button data-go="1" aria-label="Bước tiếp">→</button>
+    </div>
+    <figcaption><span class="fig-n"></span>Tương tự, nếu bạn nhét <code>r.Context()</code> của vị khách đầu tiên vào trong một <code>struct</code> dùng chung, mọi vị khách thứ 2, thứ 3 đến sau đều sẽ cầm nhầm chiếc phiếu đã bị cắt điện từ đời nào!</figcaption>
+  </figure>
+</main>
+<script src="../assets/glossary.js"></script>
+</body>
+</html>

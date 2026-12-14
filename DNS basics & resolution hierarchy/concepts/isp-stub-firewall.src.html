@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 2 · Stub Resolver, Nhà mạng ISP &amp; Tường lửa Firewall là ai?</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 860px; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="Các trang phụ giải thích thuật ngữ">
+    <a href="dns-ip-ttl.html">1. DNS &amp; TTL</a>
+    <a href="isp-stub-firewall.html" aria-current="page">2. Stub, ISP &amp; Firewall</a>
+    <a href="bgp-anycast.html">3. BGP &amp; Anycast</a>
+    <a href="zone-apex-records.html">4. Zone Apex &amp; CNAME</a>
+    <a href="split-horizon-vpc.html">5. VPC &amp; Split-Horizon</a>
+    <a href="tcp-pool-k8s-pod.html">6. TCP Pool &amp; K8s Pod</a>
+    <a href="udp53-doh-dot-dnssec.html">7. UDP/53, DoH &amp; DNSSEC</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-stub">
+    <p class="eyebrow">Trang phụ nền tảng 2 / 7 · Ba trạm trung gian trên đường đi</p>
+    <h1>Trước khi ra tới Internet, câu hỏi DNS của bạn luôn đi qua <span class="num">3 người gác cổng</span></h1>
+    <p class="lead">Hiểu rõ vai trò của <b>Stub Resolver</b> (trong máy bạn), <b>Firewall</b> (cổng công ty) và <b>ISP Recursive DNS</b> (tổng đài nhà mạng) sẽ giúp bạn hiểu vì sao đổi DNS xong mà người dùng vẫn bị kẹt ở địa chỉ cũ.</p>
+  </header>
+
+  <div class="story-banner">
+    <span class="chip info">Ví dụ đời thường tại văn phòng</span>
+    <p>Khi bạn ngồi ở công ty mở laptop gõ <code>trasuangon.vn</code>: (1) Trình duyệt không tự bước ra đường mà sai cậu thư ký riêng trong Windows/Mac là <a class="ve-term" href="isp-stub-firewall.html#sec-stub" data-term="stub">Stub Resolver</a> đi hỏi. (2) Cậu thư ký đi ngang qua cổng tòa nhà phải trình tờ giấy cho bác bảo vệ <a class="ve-term" href="isp-stub-firewall.html#sec-fw" data-term="firewall">Firewall</a> kiểm tra xem có phải web độc hại không. (3) Ra khỏi cổng, thư ký giao câu hỏi cho tổng đài viên của nhà mạng Viettel/VNPT là <a class="ve-term" href="isp-stub-firewall.html#sec-isp" data-term="isp">ISP</a> (<a class="ve-term" href="isp-stub-firewall.html#sec-isp" data-term="recursive">Recursive DNS</a>) chạy đi tìm số nhà giúp bạn.</p>
+  </div>
+
+  <figure class="ve-steps" id="fig-three-gates">
+    <div class="frame">
+      <svg class="ve-svg" viewBox="0 0 920 330" role="img" aria-label="Hành trình câu hỏi DNS đi qua Stub Resolver, Tường lửa Firewall và Nhà mạng ISP trước khi tới Sổ gốc">
+        <rect class="ve-bnd" x="20" y="20" width="445" height="190" rx="6"/>
+        <text class="ve-bnd-t" x="36" y="44">BÊN TRONG MÁY TÍNH &amp; VĂN PHÒNG CỦA BẠN</text>
+
+        <path class="ve-e" data-s="0 1" d="M230 120H265"/>
+        <path class="ve-e" data-s="0 2" d="M445 120H505"/>
+        <path class="ve-e is-hot" data-s="0 3" d="M705 120H740"/>
+        <path class="ve-e" data-s="4" d="M605 164V262H135V164"/>
+        <text class="ve-el" x="370" y="248" data-s="4">ISP tự ý giữ giấy nhớ 300s rồi trả lại cho máy bạn!</text>
+
+        <circle class="ve-tok" data-s="1" r="6" style="offset-path: path('M135 120H355'); --dur: 900ms"/>
+        <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M355 120H605'); --dur: 900ms"/>
+        <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M605 120H820'); --dur: 900ms"/>
+        <circle class="ve-tok" data-s="4" r="6" style="offset-path: path('M605 164V262H135V164'); --dur: 1400ms"/>
+
+        <g class="ve-n is-key" data-s="0 1 4">
+          <rect class="sh" x="40" y="76" width="190" height="88" rx="6"/>
+          <text x="135" y="110">1. Stub Resolver</text>
+          <text class="sub" x="135" y="136">Trợ lý trong máy bạn</text>
+        </g>
+
+        <g class="ve-n" data-s="0 2">
+          <rect class="sh" x="265" y="76" width="180" height="88" rx="6"/>
+          <text x="355" y="110">2. Firewall</text>
+          <text class="sub" x="355" y="136">Bảo vệ cổng công ty</text>
+        </g>
+
+        <g class="ve-n" data-s="0 2 3 4">
+          <rect class="sh" x="505" y="76" width="200" height="88" rx="6"/>
+          <text x="605" y="110">3. ISP Recursive</text>
+          <g class="ve-vals">
+            <text class="sub" data-s="0" x="605" y="136">Tổng đài Viettel/VNPT</text>
+            <text class="sub" data-s="4" x="605" y="136">Ép nhớ lâu 300 giây!</text>
+          </g>
+        </g>
+
+        <g class="ve-n" data-s="0 3">
+          <rect class="sh" x="740" y="76" width="160" height="88" rx="6"/>
+          <text x="820" y="110">Sổ gốc DNS</text>
+          <text class="sub" x="820" y="136">Chủ quán giữ</text>
+        </g>
+      </svg>
+    </div>
+    <div class="ve-player">
+      <ol class="ve-cap">
+        <li data-n="1/4">Trạm 1 — Stub Resolver: Nằm ngay trong hệ điều hành Windows/macOS/Android. Nó không tự biết đường tìm khắp thế giới, chỉ biết giữ tờ giấy nháp ngắn hạn và chuyển câu hỏi đi tiếp.</li>
+        <li data-n="2/4">Trạm 2 — Firewall (Tường lửa công ty): Bác bảo vệ kiểm tra câu hỏi đi ra ngoài. Nếu thấy nhân viên hỏi tên miền lừa đảo hoặc virus, bác bảo vệ chặn ngay tại cổng!</li>
+        <li data-n="3/4">Trạm 3 — ISP Recursive DNS: Tổng đài nhà mạng chạy đi hỏi Sổ gốc của chủ quán trasuangon.vn để lấy số nhà IP thật về.</li>
+        <li data-n="4/4">Thói quen xấu của nhiều ISP ("Rogue ISP"): Dù chủ quán dặn "Chỉ nhớ 60 giây thôi nhé!", nhiều nhà mạng sợ tốn tiền băng thông hỏi lại nên tự ý sửa thành "Nhớ 300 giây (5 phút)!" — đây là lý do chính làm bài toán T1 bị trễ!</li>
+      </ol>
+      <button data-go="-1" aria-label="Bước trước">←</button>
+      <button data-play>Play</button>
+      <input type="range" min="0" value="0" aria-label="Bước">
+      <button data-go="1" aria-label="Bước tiếp">→</button>
+    </div>
+    <figcaption><span class="fig-n"></span>Mỗi trạm trung gian có một cuốn sổ nháp riêng: chủ quán sửa được Sổ gốc nhưng không thể thò tay xóa sổ nháp của Nhà mạng ISP và máy tính khách hàng.</figcaption>
+  </figure>
+
+  <section id="sec-isp">
+    <div class="sec-head">
+      <p class="ve-label caps">Tóm tắt dễ nhớ</p>
+      <h2>Ba nhân vật này xuất hiện ở đâu trong 5 câu hỏi lớn (T1 – T5)?</h2>
+    </div>
+    <div class="ve-table" id="sec-fw">
+      <table>
+        <thead>
+          <tr>
+            <th>Nhân vật</th>
+            <th>Hình ảnh đời thường</th>
+            <th>Gây rắc rối ở bài toán nào?</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><b>Stub Resolver</b></td>
+            <td>Tờ giấy nhớ trên tủ lạnh trong máy bạn</td>
+            <td><b>Bài T1 &amp; T3:</b> Giữ số nhà cũ thêm 60s; hoặc khi bật VPN bị lỗi thì gửi nhầm câu hỏi nội bộ ra ngoài phố.</td>
+          </tr>
+          <tr>
+            <td><b>ISP Recursive DNS</b></td>
+            <td>Tổng đài 1080 của nhà mạng (Viettel/VNPT/8.8.8.8)</td>
+            <td><b>Bài T1:</b> Tự ý nâng thời gian lưu cache từ 60s lên 300s khiến bạn không thể chuyển server tức thì.</td>
+          </tr>
+          <tr>
+            <td><b>Enterprise Firewall</b></td>
+            <td>Bác bảo vệ kiểm tra thư ở cổng công ty</td>
+            <td><b>Bài T5:</b> Cần đọc câu hỏi DNS để bắt virus, nhưng bị "mù" khi trình duyệt giấu DNS vào cổng web DoH 443.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<script src="../assets/glossary.js"></script>
+</body>
+</html>

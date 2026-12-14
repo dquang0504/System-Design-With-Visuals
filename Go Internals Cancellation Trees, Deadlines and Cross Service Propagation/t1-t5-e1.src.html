@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Phần 3 · Go Context Trade-offs (T1–T5) &amp; Phòng Luyện Explain Back 60 Giây (E1)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .vkey-box {
+    background: var(--surface);
+    border: 1.5px solid var(--border-bright);
+    border-radius: var(--r-2);
+    padding: var(--s-4);
+    margin: var(--s-4) 0;
+  }
+  .vkey-box p { margin: var(--s-2) 0 0 0; max-width: 72ch; }
+  .interview-box {
+    background: var(--surface);
+    border: 1.5px solid var(--accent);
+    border-radius: var(--r-2);
+    padding: var(--s-4);
+    margin: var(--s-5) 0;
+  }
+  .interview-box h3 { margin-top: var(--s-2); }
+  .interview-box li, .interview-box p { max-width: 80ch; }
+  .live-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-4);
+    align-items: center;
+    padding: var(--s-3) var(--s-4);
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    margin-bottom: var(--s-3);
+  }
+  .live-controls label {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-1);
+    font: 500 var(--t-small) var(--font-mono);
+    color: var(--text-dim);
+    min-width: 170px;
+    flex: 1;
+  }
+  .live-controls label span.val-readout {
+    color: var(--text);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .live-controls input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .svg-title { fill: var(--text); font: 600 15px var(--font-body); }
+  .svg-sub { fill: var(--text-dim); font: 500 14px var(--font-mono); }
+  .svg-mono { fill: var(--text); font: 600 14px var(--font-mono); font-variant-numeric: tabular-nums; }
+  .slot-ok rect { fill: color-mix(in srgb, var(--ok) 18%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  .slot-warn rect { fill: color-mix(in srgb, var(--warn) 20%, var(--surface)); stroke: var(--warn); stroke-width: 2; }
+  .slot-risk rect { fill: color-mix(in srgb, var(--risk) 22%, var(--surface)); stroke: var(--risk); stroke-width: 2; }
+  .slot-ok text, .slot-warn text, .slot-risk text { fill: var(--text); font: 600 14px var(--font-mono); text-anchor: middle; }
+  .bar-bg { fill: var(--surface); stroke: var(--border-bright); stroke-width: 1; }
+  .bar-ok { fill: var(--ok); }
+  .bar-warn { fill: var(--warn); }
+  .bar-risk { fill: var(--risk); }
+  details {
+    margin: var(--s-3) 0;
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    padding: var(--s-2) var(--s-4);
+  }
+  details summary { cursor: pointer; font-weight: 600; }
+  details pre { overflow-x: auto; }
+  .e1-studio {
+    background: var(--surface);
+    border: 1.5px solid var(--accent);
+    border-radius: var(--r-2);
+    padding: var(--s-4);
+    margin: var(--s-4) 0;
+  }
+  .e1-studio textarea {
+    width: 100%;
+    min-height: 110px;
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: var(--r-1);
+    border: 1px solid var(--border-bright);
+    background: var(--bg);
+    color: var(--text);
+    font: 400 14px var(--font-body);
+    box-sizing: border-box;
+  }
+  .e1-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    margin-top: 10px;
+  }
+  .e1-toolbar button {
+    font: 600 12.5px var(--font-mono);
+    padding: 7px 14px;
+    border-radius: var(--r-1);
+    border: 1px solid var(--accent);
+    background: var(--accent-dim);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .e1-result {
+    margin-top: 12px;
+    padding: 10px 12px;
+    border-radius: var(--r-1);
+    background: var(--bg);
+    border: 1px solid var(--border-bright);
+    font-size: 13.5px;
+  }
+  @media print { .live-controls, .e1-studio { display: none; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <nav class="concept-nav-pills" aria-label="Các phần của bộ học liệu">
+    <a href="index.html">Phần 1 · Nền tảng + Q1–Q3</a>
+    <a href="q4-q7.html">Phần 2 · Q4–Q7</a>
+    <a href="t1-t5-e1.html" aria-current="page">Phần 3 · Trade-off T1–T5 &amp; Explain 60s</a>
+  </nav>
+</div>
+<nav class="ve-toc" data-layout="side" aria-label="Mục lục Phần 3">
+  <div>
+    <a href="#top-t">Bảng quyết định T1–T5</a>
+    <a href="#t1">T1 · WithoutCancel vs Background</a>
+    <a href="#t2">T2 · Tổng hạn vs Ngân sách chặng</a>
+    <a href="#t3">T3 · WithValue vs Tham số hàm</a>
+    <a href="#t4">T4 · AfterFunc vs Watcher Go</a>
+    <a href="#t5">T5 · Fail-Fast vs Khiên chắn</a>
+    <a href="#e1">E1 · Thử thách Nói 60 Giây</a>
+  </div>
+  <span class="pos"></span>
+</nav>
+<main>
+  <header id="top-t">
+    <p class="eyebrow">Phần 3 / 3 · Năm Bài Toán Đánh Đổi (T1–T5) &amp; Bài Thi Giải Thích Ngược 60 Giây (E1)</p>
+    <h1>Biết khi nào <span class="num">nối dây hủy</span>, khi nào <span class="num">cắt ngân sách chặng</span>, và khi nào <span class="num">bọc khiên không được hủy</span></h1>
+    <p class="lead">Tổng hợp 5 quyết định thiết kế tinh tế nhất về <code>context</code> ở cấp độ Staff Engineer, kết thúc bằng phòng luyện phản xạ trả lời miệng 60 giây không vướng từ cấm.</p>
+  </header>
+
+  <div class="ve-table">
+    <table>
+      <thead>
+        <tr>
+          <th>Bài toán</th>
+          <th>Phương án A</th>
+          <th>Phương án B</th>
+          <th>Chốt hạ kiến trúc</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b>T1 · Tác vụ Audit hậu RPC</b></td>
+          <td><a class="ve-term" href="concepts/withoutcancel-detached.html#sec-withoutcancel" data-term="without-cancel">WithoutCancel(ctx)</a> + Timeout</td>
+          <td><code>context.Background()</code></td>
+          <td>Dùng <code>WithoutCancel</code> để giữ Trace/Tenant; chỉ dùng <code>Background</code> nếu muốn cắt hẳn chuỗi Value nặng trên RAM.</td>
+        </tr>
+        <tr>
+          <td><b>T2 · Chuỗi 5 chặng RPC</b></td>
+          <td>1 Deadline chung từ đầu tới cuối</td>
+          <td><a class="ve-term" href="concepts/microservice-mesh-cascade.html#sec-budget" data-term="per-hop-budget">Per-Hop Budget</a> chặt hơn</td>
+          <td>Kết hợp cả hai: giữ Deadline tổng làm trần, cắt Per-Hop ngắn hơn cho chặng không trọng yếu để kịp chạy Fallback!</td>
+        </tr>
+        <tr>
+          <td><b>T3 · Auth Claims &amp; Spans</b></td>
+          <td><code>context.WithValue</code></td>
+          <td>Tham số hàm tường minh</td>
+          <td>Trace/Telemetry đi qua <code>ctx</code>; còn tham số quyết định logic nghiệp vụ nên trích ra truyền tường minh từ tầng Handler.</td>
+        </tr>
+        <tr>
+          <td><b>T4 · Dọn dẹp khi hủy</b></td>
+          <td><a class="ve-term" href="concepts/timer-leak-afterfunc.html#sec-afterfunc" data-term="afterfunc">context.AfterFunc</a> (Go 1.21+)</td>
+          <td><code>go func(){ &lt;-ctx.Done() }()</code></td>
+          <td><code>AfterFunc</code> thắng áp đảo về RAM (0 goroutine khi đang chờ), nhớ gọi <code>stop()</code> khi hàm kết thúc bình thường.</td>
+        </tr>
+        <tr>
+          <td><b>T5 · Ghi nhiều bước ngoài DB</b></td>
+          <td>Fail-fast ngay khi <code>ctx.Err()</code></td>
+          <td><a class="ve-term" href="concepts/fanout-shield-60s.html#sec-fanout" data-term="fanout-cancel">Khiên chắn hậu cam kết</a></td>
+          <td>Fail-fast trước khi chạm tiền/tác động ngoài; nhưng đã trừ thẻ Stripe xong thì phải bọc khiên ghi nốt biên lai DB!</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <section id="t1">
+    <div class="sec-head">
+      <p class="ve-label caps">Trade-off T1</p>
+      <h2>context.WithoutCancel(ctx) + Timeout mới vs context.Background() cho tác vụ Audit bảo mật sau khi RPC đã trả kết quả?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip info">Khi nào giữ lại xấp giấy cũ là vàng, và khi nào nó lại giữ chân rác trên RAM?</span>
+      <p>• <b>Ưu thế của <code>WithoutCancel(ctx) + WithTimeout</code>:</b> Giữ tự động toàn bộ ngữ cảnh xuyên tầng (OpenTelemetry <code>SpanContext</code>, <code>tenant_id</code>, <code>actor_id</code>, <code>request_id</code>) mà không cần lôi từng biến ra đóng gói thủ công. Nhờ đó bản ghi Audit gắn khớp 100% vào cùng biểu đồ Jaeger/Datadog Trace của chính cuộc gọi RPC gốc!<br>
+      • <b>Cái giá ẩn ít người để ý của <code>WithoutCancel</code>:</b> Vì nó vẫn giữ con trỏ chỉ ngược lên toàn bộ chuỗi <code>valueCtx</code> của request gốc, nếu một middleware xấu nào đó trước đây lỡ nhét cả một <b>vật thể khổng lồ (như nguyên cả struct <code>*http.Request</code> hay body 10 MB)</b> vào <code>WithValue</code>, thì suốt thời gian tác vụ Audit nằm chờ trong hàng đợi nền, 10 MB đó không được GC giải phóng!<br>
+      • <b>Khi nào chọn <code>context.Background() + WithTimeout</code>?</b> Khi tác vụ nền kéo dài nhiều phút hoặc đẩy sang hệ thống hàng đợi tách biệt hẳn: lúc đó trích riêng 3 chuỗi chữ nhẹ (<code>traceID</code>, <code>tenantID</code>, <code>userID</code>) vào một struct <code>AuditJob</code> tường minh rồi chạy trên <code>Background() + Timeout</code> sẽ cắt đứt hoàn toàn mọi tham chiếu bộ nhớ tới request cũ!</p>
+    </div>
+  </section>
+
+  <section id="t2">
+    <div class="sec-head">
+      <p class="ve-label caps">Trade-off T2</p>
+      <h2>Truyền một Hạn chót tổng (Single End-to-End Deadline) vs Áp ngân sách chặt hơn cho từng chặng (Per-Hop Budgets) qua chuỗi 5 Microservices?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip warn">Bài toán chia 500 mili-giây cho 5 trạm nối tiếp nhau</span>
+      <p>Giả sử khách hàng cho tổng thời gian <b>500 ms</b> để đi qua 5 dịch vụ: <code>Gateway → Auth → Gợi ý AI → Giỏ hàng → Thanh toán</code>.<br>
+      • <b>Nếu CHỈ dùng 1 End-to-End Deadline 500 ms:</b> Hôm nay trạm số 3 (<i>Gợi ý AI</i> — vốn chỉ là tính năng phụ!) bị lag ngốn mất <b>480 ms</b>. Trạm 4 (<i>Giỏ hàng</i>) và Trạm 5 (<i>Thanh toán</i>) chỉ còn lại đúng <b>20 ms</b> hấp hối nên sập toàn bộ đơn mua hàng chỉ vì... khung gợi ý sản phẩm!<br>
+      • <b>Nếu kết hợp End-to-End Deadline + Per-Hop Budget chặt hơn:</b> Ta giữ trần tổng 500 ms, nhưng bọc riêng lời gọi sang <i>Gợi ý AI</i> bằng <code>context.WithTimeout(ctx, 80*time.Millisecond)</code>! Nếu <i>Gợi ý AI</i> quá 80 ms chưa xong, ta cắt phăng nó để trả danh sách mặc định (Fallback), giữ trọn <b>400 ms dư dả</b> cho <i>Giỏ hàng</i> và <i>Thanh toán</i> về đích an toàn!</p>
+    </div>
+
+    <h3>Bàn chia ngân sách 5 chặng: Kéo thử độ trễ của Trạm 3 (Gợi ý AI) để thấy Per-Hop Budget cứu đơn hàng</h3>
+    <figure id="fig-t2-live">
+      <div id="t2-hop-mount"></div>
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 920 190" role="img" aria-label="So sánh thời gian còn lại cho Trạm Thanh Toán cuối cùng khi chỉ dùng Deadline tổng 500ms so với khi áp Per-Hop Budget 80ms ở Trạm 3">
+          <text class="svg-title" x="20" y="32">Cách A · Chỉ 1 Deadline chung 500 ms</text>
+          <text id="t2-a-lbl" class="svg-mono" x="900" y="32" text-anchor="end"></text>
+          <rect class="bar-bg" x="20" y="46" width="880" height="28" rx="4"/>
+          <rect id="t2-bar-a" class="bar-risk" x="20" y="46" width="700" height="28" rx="4"/>
+
+          <text class="svg-title" x="20" y="108">Cách B · Trần 500 ms + Khóa riêng Trạm 3</text>
+          <text id="t2-b-lbl" class="svg-mono" x="900" y="108" text-anchor="end"></text>
+          <rect class="bar-bg" x="20" y="122" width="880" height="28" rx="4"/>
+          <rect id="t2-bar-b" class="bar-ok" x="20" y="122" width="360" height="28" rx="4"/>
+
+          <text id="t2-note" class="svg-sub" x="20" y="174"></text>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Mô hình minh họa (illustrative): Trong Go, <code>WithTimeout(parentCtx, hopBudget)</code> tự động lấy <code>min(hạn_cha_còn_lại, hopBudget)</code> nên không bao giờ vượt quá hạn tổng 500 ms!</figcaption>
+    </figure>
+  </section>
+
+  <section id="t3">
+    <div class="sec-head">
+      <p class="ve-label caps">Trade-off T3</p>
+      <h2>Truyền Auth Claims / Trace Spans qua context.WithValue vs Tham số hàm tường minh: Bạn vạch ranh giới cứng (Hard Boundary) ở đâu?</h2>
+    </div>
+
+    <div class="interview-box">
+      <span class="chip ok">Phép thử "Ranh giới cứng" 2 câu hỏi cho mọi buổi Code Review</span>
+      <h3>Đặt câu hỏi: "Nếu xóa biến này đi, kết quả tính toán nghiệp vụ của hàm có đổi không?"</h3>
+      <ul>
+        <li><b>Được phép đi trong <code>context.WithValue</code> (Dữ liệu đi xuyên tầng — Cross-cutting Request Metadata):</b> Những thứ sinh ra ở rìa mạng (HTTP/gRPC Middleware) và chỉ được đọc ở rìa hạ tầng (Logger, Tracer, Metrics, SQL Audit Commenter) mà các hàm nghiệp vụ ở giữa không cần biết tới: OpenTelemetry <code>Span</code>, <code>request_id</code>, <code>correlation_id</code>, thông tin <code>Principal</code> thô tại lớp Middleware.</li>
+        <li><b>BẮT BUỘC truyền qua Tham số hàm tường minh (Explicit Function Arguments):</b> Ngay tại biên giới từ <b>HTTP/gRPC Handler bước vào Service / Repository nghiệp vụ</b>, hãy trích xuất <code>userID</code>, <code>tenantID</code>, <code>role</code> từ <code>ctx</code> ra thành biến có kiểu rõ ràng: <code>svc.ApproveInvoice(ctx, tenantID, actorRole, invoiceID)</code>! Tại sao? Để nhìn vào chữ ký hàm thấy ngay sự phụ thuộc, viết Unit Test chỉ cần truyền chuỗi mà không phải giả lập 5 tầng Middleware ẩn, và trình biên dịch bắt lỗi ngay nếu thiếu tham số!</li>
+        <li><b>Cấm tuyệt đối trong <code>WithValue</code>:</b> Logger/DB handle toàn cục, cờ tùy chọn hàm (<code>skipCache bool</code>), hoặc dữ liệu đầu vào của bài toán.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="t4">
+    <div class="sec-head">
+      <p class="ve-label caps">Trade-off T4</p>
+      <h2>Go 1.21+ context.AfterFunc(ctx, cleanup) vs Đẻ một Watcher Goroutine riêng ngồi chặn trên &lt;-ctx.Done()?</h2>
+    </div>
+
+    <figure class="ve-steps" id="fig-t4-af">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 290" role="img" aria-label="Đối chiếu 100.000 Watcher Goroutine tốn 200MB RAM lúc đang chờ với context.AfterFunc tốn 0 Goroutine lúc chờ">
+          <rect class="ve-bnd" x="20" y="16" width="435" height="256" rx="6"/>
+          <text class="ve-bnd-t" x="36" y="40">CÁCH CŨ · GO FUNC() { &lt;-CTX.DONE() }()</text>
+
+          <rect class="ve-bnd" x="485" y="16" width="435" height="256" rx="6"/>
+          <text class="ve-bnd-t" x="501" y="40">GO 1.21+ · STOP := CONTEXT.AFTERFUNC()</text>
+
+          <g class="ve-n" data-s="0 1 2">
+            <rect class="sh" x="45" y="62" width="385" height="82" rx="6"/>
+            <text x="237" y="94">100k Request = 100k Watcher Goroutine</text>
+            <text class="sub" x="237" y="122">✕ Tốn ngay ~200 MB Stack dù chẳng ai hủy!</text>
+          </g>
+
+          <g class="ve-n" data-s="0 2">
+            <rect class="sh" x="45" y="166" width="385" height="82" rx="6"/>
+            <text x="237" y="198">Khi xong bình thường: Phải thêm kênh done</text>
+            <text class="sub" x="237" y="226">Quên nhánh thoát riêng là rò rỉ Watcher!</text>
+          </g>
+
+          <g class="ve-n is-key" data-s="0 1 2">
+            <rect class="sh" x="510" y="62" width="385" height="82" rx="6"/>
+            <text x="702" y="94">0 Goroutine lúc đang chờ!</text>
+            <text class="sub" x="702" y="122">✓ Chỉ móc 1 callback nhỏ vào cancelCtx</text>
+          </g>
+
+          <g class="ve-n" data-s="0 2">
+            <rect class="sh" x="510" y="166" width="385" height="82" rx="6"/>
+            <text x="702" y="198">defer stop() gọn sạch một dòng</text>
+            <text class="sub" x="702" y="226">✓ Chỉ đẻ goroutine khi thực sự có hủy!</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/2">Chi phí trạng thái chờ (99.9% trường hợp không hủy): Mẫu goroutine canh cửa bắt buộc cấp phát stack 2 KB và bắt GC quét cho mỗi lời gọi; trong khi AfterFunc chỉ đăng ký một struct nhỏ gọn ngay trong map children của cancelCtx!</li>
+          <li data-n="2/2">Lưu ý đồng bộ khi dùng AfterFunc: Khi ctx nổ, AfterFunc chạy hàm cleanup trên một goroutine riêng bất đồng bộ; hàm stop() trả về false nếu cleanup đã được kích hoạt — nếu cần chờ cleanup đóng xong tài nguyên trước khi thoát, bạn chỉ cần đồng bộ nhẹ bằng kênh/mutex.</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước T4">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Chính thư viện chuẩn <code>net</code> và <code>os</code> của Go từ bản 1.21+ cũng đã chuyển sang dùng <code>context.AfterFunc</code> để cắt giảm chi phí I/O có hạn chót.</figcaption>
+    </figure>
+  </section>
+
+  <section id="t5">
+    <div class="sec-head">
+      <p class="ve-label caps">Trade-off T5</p>
+      <h2>Fail-fast ngay theo ctx.Err() giữa Handler vs Bọc khiên bảo vệ các bước ghi nối tiếp không có Transaction chung (External Mutations)?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip risk">Quy tắc "Điểm Không Thể Quay Đầu" (Point of No Return)</span>
+      <p>• <b>Trước khi gây tác động ra thế giới bên ngoài (hoặc mọi bước nằm gọn trong 1 Local DB Transaction có thể Rollback nguyên tử):</b> Luôn ưu tiên <b>Fail-Fast</b> theo <code>ctx</code> của khách để tiết kiệm tài nguyên tức thì.<br>
+      • <b>Ngay sau khi một lệnh không thể tự Rollback đã thành công (ví dụ: Đã gọi API Stripe trừ tiền thẻ khách, đã xuất hóa đơn thuế điện tử, đã bắn lệnh mở khóa cửa vật lý):</b> Bạn đã bước qua <b>Điểm Không Thể Quay Đầu</b>! Các bước ghi nhận biên lai / đối chiếu vào Database nội bộ ngay sau đó <b>PHẢI ĐƯỢC BỌC KHIÊN</b> bằng <code>shieldCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)</code> (tốt nhất kết hợp bảng <b>Transactional Outbox</b> + <b>Idempotency Key</b>) để dù khách hàng vừa sập Wi-Fi ở tích tắc cuối cùng, sổ sách tiền bạc của hệ thống vẫn nhất quán 100%!</p>
+    </div>
+  </section>
+
+  <section id="e1">
+    <div class="sec-head">
+      <p class="ve-label caps">Explain Back E1 · Thử thách Phỏng vấn 60 Giây</p>
+      <h2>Giải thích trong 60 giây cách Go hủy tức thì 15 cuộc gọi Fan-out RPC và truy vấn DB ngay khoảnh khắc 1 nhánh trọng yếu thất bại — CẤM dùng từ "tree / cây", "global variable / biến toàn cục" hay "thread-local"!</h2>
+    </div>
+
+    <figure id="fig-e1-broadcast">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 920 235" role="img" aria-label="Cơ chế phát loa đóng 1 kênh chia sẻ duy nhất truyền qua tham số đầu tiên tới cả 15 goroutine gọi RPC và DB">
+          <path class="ve-e is-hot" d="M270 118H350"/>
+          <path class="ve-e is-hot" d="M610 82H670"/>
+          <path class="ve-e is-hot" d="M610 118H670"/>
+          <path class="ve-e is-hot" d="M610 154H670"/>
+
+          <g class="ve-n">
+            <rect class="sh" x="20" y="74" width="255" height="88" rx="6"/>
+            <text x="147" y="108">Nhánh #1 gặp lỗi nặng</text>
+            <text class="sub" x="147" y="136">Gọi cancel() đúng 1 lần!</text>
+          </g>
+
+          <g class="ve-n is-key">
+            <rect class="sh" x="350" y="64" width="260" height="108" rx="6"/>
+            <text x="480" y="100">Hộp Tín Hiệu Chia Sẻ (ctx)</text>
+            <text class="sub" x="480" y="128">Thực thi lệnh: close(done)</text>
+            <text class="sub" x="480" y="152">Phát loa tới mọi người nghe!</text>
+          </g>
+
+          <g class="ve-n">
+            <rect class="sh" x="670" y="34" width="225" height="168" rx="6"/>
+            <text x="782" y="74">14 Nhánh còn lại</text>
+            <text class="sub" x="782" y="104">Cùng nghe &lt;-ctx.Done()</text>
+            <text class="sub" x="782" y="132">gRPC: Bắn RST_STREAM</text>
+            <text class="sub" x="782" y="160">pgx: Gửi CancelRequest</text>
+          </g>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Bí quyết trả lời không chạm từ cấm: Mô tả đúng 3 vật thể thật trong bộ nhớ Go — <b>Tham số truyền tường minh</b>, <b>Một kênh <code>chan struct{}</code> dùng chung</b>, và <b>Phép phát thanh <code>close(channel)</code></b>!</figcaption>
+    </figure>
+
+    <div class="interview-box">
+      <span class="chip ok">Đáp án mẫu chuẩn 60 giây (~135 từ — Đã kiểm định 0 từ cấm!)</span>
+      <h3>Đọc to trôi chảy trong đúng 45–55 giây</h3>
+      <p><i>"Khi hàm điều phối chuẩn bị bắn 15 tác vụ song song, nó tạo một đối tượng Context có gắn nút hủy thông qua <code>errgroup.WithContext</code> — bên trong đối tượng này chứa một kênh <code>chan struct{}</code> dùng chung để báo dừng và một hàm <code>cancel</code> được bảo vệ bằng Mutex. Hàm điều phối truyền tường minh con trỏ tới cùng đối tượng Context đó vào tham số đầu tiên của cả 15 goroutine gọi RPC và Database. Tất cả trình điều khiển mạng và DB ở 15 nhánh đều cùng đứng lắng nghe trên đúng một kênh <code>ctx.Done()</code> đó. Ngay tích tắc một nhánh trọng yếu trả về lỗi, <code>errgroup</code> gọi hàm <code>cancel()</code> để thực thi lệnh <code>close</code> đóng kênh đó lại. Trong Go, một kênh vừa bị đóng sẽ phát tín hiệu mở khóa đồng loạt cho toàn bộ 14 goroutine còn lại ngay lập tức: các nhánh gRPC bắn ngay khung <code>RST_STREAM(CANCEL)</code> lên đường ống HTTP/2, còn trình điều khiển DB gửi gói hủy truy vấn xuống máy chủ SQL, giải phóng sạch tài nguyên!"</i></p>
+    </div>
+
+    <div class="e1-studio">
+      <span class="chip warn">Phòng Luyện Phản Xạ 60 Giây Của Riêng Bạn</span>
+      <p>Bấm <b>Bắt đầu đếm ngược 60s</b> rồi tự gõ (hoặc đọc thành lời rồi dán vào đây) cách giải thích của riêng bạn. Máy chấm sẽ kiểm tra ngay xem bạn có lỡ miệng dùng 3 nhóm từ cấm (<code>tree / cây</code>, <code>global / toàn cục</code>, <code>thread-local</code>) không và đã nêu đủ 4 ý cơ khí chưa!</p>
+      <textarea id="e1-input" placeholder="Gõ thử câu trả lời 60 giây của bạn bằng tiếng Việt hoặc tiếng Anh vào đây..."></textarea>
+      <div class="e1-toolbar">
+        <button type="button" id="e1-btn-timer">⏱ Bắt đầu đếm ngược 60s</button>
+        <button type="button" id="e1-btn-check">✓ Chấm điểm bài nói ngay</button>
+        <span id="e1-clock" style="font-family: var(--font-mono); font-weight: 700;">60s sẵn sàng</span>
+      </div>
+      <div class="e1-result" id="e1-feedback">Chưa có bài nộp — hãy thử tự diễn đạt lại theo ý hiểu của bạn nhé!</div>
+    </div>
+  </section>
+</main>
+<script src="assets/glossary.js"></script>
+<script>
+(function () {
+  var mount = document.getElementById("t2-hop-mount");
+  if (mount) {
+    mount.innerHTML =
+      '<div class="live-controls">' +
+        '<label>1. Hạn chót tổng khách chờ <span class="val-readout" id="t2-v-tot">500 ms</span>' +
+          '<input id="t2-in-tot" type="range" min="200" max="1000" step="50" value="500"></label>' +
+        '<label>2. Độ trễ thực tế của Trạm 3 (Gợi ý AI bị lag) <span class="val-readout" id="t2-v-h3">420 ms</span>' +
+          '<input id="t2-in-h3" type="range" min="30" max="600" step="10" value="420"></label>' +
+        '<label>3. Ngân sách Per-Hop khóa riêng cho Trạm 3 <span class="val-readout" id="t2-v-cap">80 ms</span>' +
+          '<input id="t2-in-cap" type="range" min="30" max="300" step="10" value="80"></label>' +
+      '</div>';
+
+    var iTot = document.getElementById("t2-in-tot");
+    var iH3 = document.getElementById("t2-in-h3");
+    var iCap = document.getElementById("t2-in-cap");
+
+    function updT2() {
+      var tot = Number(iTot.value);
+      var h3 = Number(iH3.value);
+      var cap = Number(iCap.value);
+      var fixedOtherHops = 60;
+
+      document.getElementById("t2-v-tot").textContent = tot + " ms";
+      document.getElementById("t2-v-h3").textContent = h3 + " ms";
+      document.getElementById("t2-v-cap").textContent = cap + " ms";
+
+      var usedA = fixedOtherHops + h3;
+      var remA = Math.max(0, tot - usedA);
+      var usedB = fixedOtherHops + Math.min(h3, cap);
+      var remB = Math.max(0, tot - usedB);
+
+      document.getElementById("t2-a-lbl").textContent =
+        remA < 60 ? ("✕ Thanh Toán còn " + remA + " ms → SẬP ĐƠN!") : ("Còn lại " + remA + " ms");
+      document.getElementById("t2-b-lbl").textContent =
+        remB >= 60 ? ("✓ Cắt ở " + Math.min(h3, cap) + " ms → Dư " + remB + " ms cho Thanh Toán!") : ("Còn " + remB + " ms");
+
+      var wA = Math.max(10, Math.min(880, Math.round((usedA / tot) * 880)));
+      var wB = Math.max(10, Math.min(880, Math.round((usedB / tot) * 880)));
+      document.getElementById("t2-bar-a").setAttribute("width", String(wA));
+      document.getElementById("t2-bar-a").setAttribute("class", remA < 60 ? "bar-risk" : "bar-ok");
+      document.getElementById("t2-bar-b").setAttribute("width", String(wB));
+
+      document.getElementById("t2-note").textContent =
+        h3 > cap
+          ? "Nhờ khóa Per-Hop Trạm 3 ở " + cap + " ms, hệ thống trả gợi ý mặc định và cứu bước Thanh toán!"
+          : "Trạm 3 đang nhanh (" + h3 + " ms <= " + cap + " ms) nên cả hai cách đều kịp giờ.";
+    }
+    iTot.addEventListener("input", updT2);
+    iH3.addEventListener("input", updT2);
+    iCap.addEventListener("input", updT2);
+    updT2();
+  }
+
+  var btnTimer = document.getElementById("e1-btn-timer");
+  var btnCheck = document.getElementById("e1-btn-check");
+  var clockEl = document.getElementById("e1-clock");
+  var inputEl = document.getElementById("e1-input");
+  var fbEl = document.getElementById("e1-feedback");
+  var tId = null;
+  var left = 60;
+
+  if (btnTimer) {
+    btnTimer.addEventListener("click", function () {
+      clearInterval(tId);
+      left = 60;
+      inputEl.focus();
+      clockEl.textContent = "Đang đếm: 60s";
+      tId = setInterval(function () {
+        left--;
+        if (left <= 0) {
+          clearInterval(tId);
+          clockEl.textContent = "Hết 60 giây! Bấm chấm điểm nhé.";
+        } else {
+          clockEl.textContent = "Còn lại: " + left + "s";
+        }
+      }, 1000);
+    });
+  }
+
+  if (btnCheck) {
+    btnCheck.addEventListener("click", function () {
+      var txt = (inputEl.value || "").toLowerCase();
+      if (txt.trim().length < 20) {
+        fbEl.textContent = "Bạn hãy viết ít nhất 2–3 câu giải thích cơ chế trước khi bấm chấm điểm nhé!";
+        return;
+      }
+      var banned = [];
+      if (/\btree\b|\bcây\b/.test(txt)) banned.push('"tree / cây"');
+      if (/\bglobal\b|toàn cục/.test(txt)) banned.push('"global / biến toàn cục"');
+      if (/thread-local|thread local/.test(txt)) banned.push('"thread-local"');
+
+      var hits = 0;
+      if (/tham số|param|arg|truyền|pass/.test(txt)) hits++;
+      if (/chan|kênh|done/.test(txt)) hits++;
+      if (/close|đóng/.test(txt)) hits++;
+      if (/rst_stream|grpc|pgx|sql|db|mạng/.test(txt)) hits++;
+
+      if (banned.length > 0) {
+        fbEl.textContent = "✕ PHẠM QUY TỪ CẤM: Bạn vừa lỡ dùng " + banned.join(", ") + "! Hãy thay bằng cụm 'con trỏ chia sẻ truyền qua tham số hàm' nhé.";
+      } else {
+        fbEl.textContent = "✓ TUYỆT VỜI (0 TỪ CẤM)! Bạn đã nêu trúng " + hits + "/4 bánh răng cốt lõi (Truyền qua tham số · Kênh Done chung · Đóng kênh close() phát loa · Hủy gRPC/DB bên dưới).";
+      }
+    });
+  }
+})();
+</script>
+</body>
+</html>

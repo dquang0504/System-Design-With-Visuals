@@ -1,0 +1,638 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Phần 3 · Go Concurrency Trade-offs T1–T5: Worker Pool, cgo, LockOSThread, GOMAXPROCS, Chan cap=1</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .vkey-box {
+    background: var(--surface);
+    border: 1.5px solid var(--border-bright);
+    border-radius: var(--r-2);
+    padding: var(--s-4);
+    margin: var(--s-4) 0;
+  }
+  .vkey-box p { margin: var(--s-2) 0 0 0; max-width: 72ch; }
+  .interview-box {
+    background: var(--surface);
+    border: 1.5px solid var(--accent);
+    border-radius: var(--r-2);
+    padding: var(--s-4);
+    margin: var(--s-5) 0;
+  }
+  .interview-box h3 { margin-top: var(--s-2); }
+  .interview-box li, .interview-box p { max-width: 80ch; }
+  .live-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-4);
+    align-items: center;
+    padding: var(--s-3) var(--s-4);
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    margin-bottom: var(--s-3);
+  }
+  .live-controls label {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-1);
+    font: 500 var(--t-small) var(--font-mono);
+    color: var(--text-dim);
+    min-width: 200px;
+    flex: 1;
+  }
+  .live-controls label span.val-readout {
+    color: var(--text);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .live-controls input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .svg-title { fill: var(--text); font: 600 15px var(--font-body); }
+  .svg-sub { fill: var(--text-dim); font: 500 14px var(--font-mono); }
+  .svg-mono { fill: var(--text); font: 600 14px var(--font-mono); font-variant-numeric: tabular-nums; }
+  .slot-ok rect { fill: color-mix(in srgb, var(--ok) 18%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  .slot-warn rect { fill: color-mix(in srgb, var(--warn) 20%, var(--surface)); stroke: var(--warn); stroke-width: 2; }
+  .slot-risk rect { fill: color-mix(in srgb, var(--risk) 22%, var(--surface)); stroke: var(--risk); stroke-width: 2; }
+  .slot-ok text, .slot-warn text, .slot-risk text { fill: var(--text); font: 600 14px var(--font-mono); text-anchor: middle; }
+  .bar-bg { fill: var(--surface); stroke: var(--border-bright); stroke-width: 1; }
+  .bar-ok { fill: var(--ok); }
+  .bar-warn { fill: var(--warn); }
+  .bar-risk { fill: var(--risk); }
+  details {
+    margin: var(--s-3) 0;
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    padding: var(--s-2) var(--s-4);
+  }
+  details summary { cursor: pointer; font-weight: 600; }
+  details pre { overflow-x: auto; }
+  @media print { .live-controls { display: none; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <nav class="concept-nav-pills" aria-label="Các phần của bộ học liệu">
+    <a href="index.html">Phần 1 · Nền tảng + Q1–Q3</a>
+    <a href="q4-q7.html">Phần 2 · Q4–Q7</a>
+    <a href="t1-t5.html" aria-current="page">Phần 3 · Trade-off T1–T5</a>
+  </nav>
+</div>
+<nav class="ve-toc" data-layout="side" aria-label="Mục lục Phần 3 Trade-offs">
+  <div>
+    <a href="#top-t">Bảng quyết định nhanh</a>
+    <a href="#t1">T1 · Unbounded vs Pool</a>
+    <a href="#t2">T2 · cgo vs Pure Go 50k RPS</a>
+    <a href="#t3">T3 · LockOSThread &amp; Netns</a>
+    <a href="#t4">T4 · Chỉnh GOMAXPROCS</a>
+    <a href="#t5">T5 · Chan cap=1 vs Đồng bộ</a>
+  </div>
+  <span class="pos"></span>
+</nav>
+<main>
+  <header id="top-t">
+    <p class="eyebrow">Phần 3 / 3 · Năm Bài Toán Đánh Đổi Kiến Trúc (System Design Trade-offs)</p>
+    <h1>Không có lựa chọn nào đúng tuyệt đối — chỉ có <span class="num">cái giá phải trả</span> ở RAM, Thread hay Độ trễ đuôi</h1>
+    <p class="lead">Trong phỏng vấn System Design, nói "dùng cái A" chỉ được nửa điểm. Điểm tối đa nằm ở chỗ chỉ rõ <b>khi nào A nổ tung</b> và <b>khi nào B trở nên thừa thãi</b> dựa trên cơ chế Nhà hàng Bếp Go.</p>
+  </header>
+
+  <div class="ve-table">
+    <table>
+      <thead>
+        <tr>
+          <th>Bài toán</th>
+          <th>Lựa chọn A</th>
+          <th>Lựa chọn B</th>
+          <th>Quy tắc chốt hạ 1 câu</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b>T1 · Log Shipper tải cao</b></td>
+          <td><code>go ship()</code> không giới hạn</td>
+          <td><a class="ve-term" href="concepts/worker-pool-backpressure.html#sec-pool" data-term="worker-pool">Worker Pool</a> / <a class="ve-term" href="concepts/worker-pool-backpressure.html#sec-semaphore" data-term="semaphore">Semaphore</a></td>
+          <td>Luôn chặn trần đồng thời để tạo <a class="ve-term" href="concepts/worker-pool-backpressure.html#sec-backpressure" data-term="backpressure">Backpressure</a>, chống nổ OOM khi đầu nhận chậm.</td>
+        </tr>
+        <tr>
+          <td><b>T2 · Proxy 50k RPS</b></td>
+          <td>Gọi thư viện C qua <a class="ve-term" href="concepts/cgo-lockosthread.html#sec-cgo" data-term="cgo">cgo</a></td>
+          <td>Thuần Go (Pure Go + ASM)</td>
+          <td>Ưu tiên Pure Go cho gói nhỏ tần suất cao; chỉ dùng cgo khi gộp lô lớn đủ bù chi phí ghim Thread.</td>
+        </tr>
+        <tr>
+          <td><b>T3 · Đổi Netns / eBPF</b></td>
+          <td>Goroutine tự do</td>
+          <td><a class="ve-term" href="concepts/cgo-lockosthread.html#sec-lockthread" data-term="lockosthread">runtime.LockOSThread()</a></td>
+          <td>Bắt buộc khóa chặt khi trạng thái thuộc về OS Thread (như <code>setns</code>), và hủy thread nếu không trả sạch được.</td>
+        </tr>
+        <tr>
+          <td><b>T4 · Tải trộn I/O + CPU</b></td>
+          <td>Tăng <a class="ve-term" href="concepts/gomaxprocs-cfs.html#sec-gomaxprocs" data-term="gomaxprocs">GOMAXPROCS</a> vượt quota</td>
+          <td>Khớp đúng CPU Quota</td>
+          <td>Khớp đúng Quota container: chờ I/O nằm ở netpoll không tốn P, tăng P chỉ làm dính cầu dao CFS!</td>
+        </tr>
+        <tr>
+          <td><b>T5 · Kết quả bất đồng bộ 1 lần</b></td>
+          <td><code>make(chan Res, 1)</code></td>
+          <td>Hàm đồng bộ + Caller quản lý</td>
+          <td>Mặc định viết hàm đồng bộ nhận <code>ctx</code>; chỉ bọc <code>chan cap=1</code> khi gọi hàm cũ không thể hủy.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <section id="t1">
+    <div class="sec-head">
+      <p class="ve-label caps">Trade-off T1</p>
+      <h2>Mở goroutine không giới hạn cho mỗi lô log vs Worker Pool / Semaphore cố định: Thông lượng tức thời hay Bộ nhớ &amp; Backpressure?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip risk">Tình huống Băng chuyền đóng hộp mang về (Log Shipper)</span>
+      <p>Quầy đóng gói nhận <b>5.000 lô log/giây</b> từ ứng dụng để đẩy lên kho chứa trung tâm (Kafka / Elasticsearch). Bình thường xe tải Kafka chở mất 10 ms/lô nên mọi thứ trôi chảy.<br>
+      Đột nhiên mạng chập chờn, Kafka chậm lại chỉ nhận nổi <b>2.000 lô/giây</b>!<br>
+      • Nếu dùng <b><code>go ship(batch)</code> không giới hạn (Unbounded)</b>: Cứ mỗi giây dư ra <b>3.000 tờ phiếu mới</b> ôm theo 3.000 lô log (mỗi lô 256 KB) đứng xếp hàng giữa bếp. Chỉ sau 10 giây có 30.000 phiếu găm cứng <b>~7.5 GB RAM → Nổ kho <a class="ve-term" href="concepts/channel-leak.html#sec-oom" data-term="oom">OOMKilled</a></b>, đồng thời 30.000 kết nối dội bom làm sập luôn Kafka!<br>
+      • Nếu dùng <b><a class="ve-term" href="concepts/worker-pool-backpressure.html#sec-pool" data-term="worker-pool">Worker Pool</a> hoặc <a class="ve-term" href="concepts/worker-pool-backpressure.html#sec-semaphore" data-term="semaphore">Semaphore</a> (ví dụ tối đa 64 lô đang bay)</b>: RAM bị khóa trần tuyệt đối ở <code>64 × 256 KB = 16 MB</code>! Khi 64 chỗ đầy, lực cản <a class="ve-term" href="concepts/worker-pool-backpressure.html#sec-backpressure" data-term="backpressure">Backpressure</a> báo ngược về đầu thu thập để chủ động gộp lô, ghi tạm ra đĩa hoặc bỏ bớt log DEBUG không quan trọng.</p>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip warn">Chìa khóa thị giác T1</span>
+      <p><b><code>go f()</code> không giới hạn biến bộ nhớ RAM của bạn thành một hàng đợi vô tận không có van xả</b>; còn <b>Semaphore / Worker Pool đặt một chiếc van cứng buộc hệ thống phải chọn chính sách xử lý quá tải rõ ràng</b>.</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-t1">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 340" role="img" aria-label="So sánh song song khi Kafka chậm: Unbounded goroutines tích tụ lô log gây nổ OOM, trong khi Worker Pool giữ trần RAM cố định và bật Backpressure">
+          <rect class="ve-bnd" x="20" y="16" width="435" height="304" rx="6"/>
+          <text class="ve-bnd-t" x="36" y="40">CÁCH A · UNBOUNDED GO SHIP(BATCH)</text>
+
+          <rect class="ve-bnd" x="485" y="16" width="435" height="304" rx="6"/>
+          <text class="ve-bnd-t" x="501" y="40">CÁCH B · WORKER POOL / SEMAPHORE (N = 64)</text>
+
+          <path class="ve-e is-hot" data-s="1 2 3" d="M237 136V198"/>
+          <path class="ve-e" data-s="1 2 3" d="M702 136V198"/>
+
+          <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M237 136V198'); --dur: 600ms"/>
+          <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M237 136V198'); --dur: 600ms; --d: 180ms"/>
+          <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M702 136V198'); --dur: 900ms"/>
+
+          <g class="ve-n" data-s="0 1 2 3">
+            <rect class="sh" x="45" y="58" width="385" height="78" rx="6"/>
+            <text x="237" y="90">Đầu vào: 5.000 lô/giây</text>
+            <text class="sub" x="237" y="116">Gọi thẳng go ship() không kiểm soát</text>
+          </g>
+
+          <g class="ve-n" data-s="0 1">
+            <rect class="sh" x="45" y="198" width="385" height="98" rx="6"/>
+            <text x="237" y="234">Khi Kafka khỏe (5.000 lô/giây)</text>
+            <text class="sub" x="237" y="264">Hấp thụ gai tải ngắn rất mượt</text>
+          </g>
+          <g class="ve-at slot-risk" data-s="2 3">
+            <rect x="45" y="198" width="385" height="98" rx="6"/>
+            <text x="237" y="232">✕ Khi Kafka chậm còn 2.000 lô/s</text>
+            <text x="237" y="262">+3.000 goroutine/s ôm RAM → OOMKilled!</text>
+          </g>
+
+          <g class="ve-n is-key" data-s="0 1 2 3">
+            <rect class="sh" x="510" y="58" width="385" height="78" rx="6"/>
+            <text x="702" y="90">Cổng Semaphore: Chỉ cấp 64 thẻ</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="702" y="116">Ai cầm thẻ mới được ôm lô log đi gửi</text>
+              <text class="sub" data-s="3" x="702" y="116">✓ Đầy 64 thẻ: Bật van xả / lưu đĩa!</text>
+            </g>
+          </g>
+
+          <g class="ve-n" data-s="0 1 2 3">
+            <rect class="sh" x="510" y="198" width="385" height="98" rx="6"/>
+            <text x="702" y="234">Trần RAM khóa cứng = 64 × 256 KB</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="702" y="264">Chỉ tốn đúng ~16 MB trong mọi hoàn cảnh</text>
+              <text class="sub" data-s="2" x="702" y="264">✓ Bảo vệ cả Shipper lẫn Kafka khỏi sập!</text>
+            </g>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/3">Lúc bình thường (Tốc độ gửi &lt; Năng lực Kafka): Cả hai cách đều chạy êm. Unbounded thậm chí viết ít hơn vài dòng code.</li>
+          <li data-n="2/3">Khi Kafka nghẽn mạng: Bên trái đẻ thêm hàng nghìn goroutine mỗi giây, mỗi goroutine giữ chặt mảng byte log trên Heap khiến GC quét điên cuồng rồi chết OOM. Bên phải dừng ở đúng 64 goroutine!</li>
+          <li data-n="3/3">Giá trị thật sự của Backpressure: Khi đầy 64 thẻ, Log Shipper biết ngay đầu nhận đang ốm để kích hoạt chính sách dự phòng: rớt log DEBUG (drop), tràn xuống file đĩa cục bộ (spill-to-disk) hoặc trả mã 429 cho bên gửi.</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước T1">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Chọn kích thước Pool N theo Định luật Little: <code>N ≈ Thông lượng mục tiêu × Độ trễ trung bình 1 lần gửi</code> (ví dụ 3.200 lô/s × 0.02s = 64 worker).</figcaption>
+    </figure>
+
+    <h3>Mô phỏng trực tiếp: So sánh RAM tiêu thụ sau 10 giây bị nghẽn đầu ra</h3>
+    <figure id="fig-t1-live">
+      <div id="t1-live-mount"></div>
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 920 175" role="img" aria-label="Biểu đồ thanh so sánh lượng RAM bị ngốn sau 10 giây nghẽn mạng giữa Unbounded Goroutines và Worker Pool cố định">
+          <text class="svg-title" x="20" y="32">RAM tích tụ sau 10 giây khi đầu vào vượt đầu ra (Mỗi lô 256 KB)</text>
+          <text id="t1-lbl-top" class="svg-mono" x="900" y="32" text-anchor="end"></text>
+          <rect class="bar-bg" x="20" y="46" width="880" height="28" rx="4"/>
+          <rect id="t1-bar-unb" class="bar-risk" x="20" y="46" width="500" height="28" rx="4"/>
+
+          <text class="svg-title" x="20" y="106">Worker Pool / Semaphore cố định (Khóa trần bộ nhớ)</text>
+          <text id="t1-lbl-bot" class="svg-mono" x="900" y="106" text-anchor="end"></text>
+          <rect class="bar-bg" x="20" y="120" width="880" height="28" rx="4"/>
+          <rect id="t1-bar-pool" class="bar-ok" x="20" y="120" width="40" height="28" rx="4"/>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Mô hình minh họa (illustrative): Kéo tốc độ lô log đến cao hơn năng lực Kafka để thấy thanh đỏ phình lên hàng GiB chỉ trong 10 giây.</figcaption>
+    </figure>
+  </section>
+
+  <section id="t2">
+    <div class="sec-head">
+      <p class="ve-label caps">Trade-off T2</p>
+      <h2>Gọi thư viện mã hóa/nén viết bằng C qua cgo vs Thuần Go (Pure Go) ở Proxy 50.000 RPS: Tốc độ thuật toán C hay Chi phí cầu nối &amp; ghim Thread M?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip warn">Tình huống thuê Thợ Ngoại Quốc nói tiếng C đứng trong Bếp Go</span>
+      <p>Bạn có một Proxy xử lý <b>50.000 request/giây</b>, mỗi request cần giải nén một gói nhỏ 2 KB. Thư viện C nổi tiếng chạy nhanh hơn bản Go vài trăm nano-giây. Có nên dùng <a class="ve-term" href="concepts/cgo-lockosthread.html#sec-cgo" data-term="cgo">cgo</a> không?<br>
+      Hãy tính toàn bộ chi phí "qua cửa hải quan" mỗi lần Go gọi sang C:<br>
+      1. <b>Phí phiên dịch cố định (~60 – 100 ns/lần):</b> Đổi từ stack 2 KB của goroutine sang stack hệ thống lớn <code>g0</code> của OS Thread, gọi <code>entersyscall()</code> lúc vào và <code>exitsyscall()</code> lúc ra. Với 50k RPS (nếu gọi 2 lần/request = 100k lần/s), riêng tiền vé qua cầu đã đốt đứt 1% lõi CPU!<br>
+      2. <b>Ghim cứng Đầu bếp M &amp; vô hiệu hóa chuông SIGURG:</b> Trong lúc chạy code C, Đầu bếp <code>M</code> bị giữ chặt, bộ dọn rác hay chuông ngắt 10ms của Go không thể can thiệp vào code C. Nếu hàm C bị chậm (ví dụ 2 ms/lần), theo công thức <code>50.000 × 0.002s = 100 OS Thread</code> thật phải đẻ ra cùng lúc!<br>
+      3. <b>Mất siêu năng lực vận hành của Go:</b> Cross-compile sang Linux/ARM cực khổ, trình dò lỗi <code>-race</code> và <code>pprof</code> bị mù bên trong vùng nhớ C (rò rỉ `malloc` của C không hiện trên biểu đồ Heap của Go!).</p>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip info">Chìa khóa thị giác T2</span>
+      <p><b>Gọi <code>cgo</code> cho từng mẩu việc nhỏ ở 50k RPS giống như lái siêu xe nhưng cứ chạy 50 mét lại phải dừng trạm thu phí đóng dấu hải quan</b>. Thư viện chuẩn <code>crypto/*</code> của Go đã viết sẵn bằng hợp ngữ SIMD (AES-NI, AVX2) nên Pure Go thường thắng toàn diện ở gói nhỏ!</p>
+    </div>
+
+    <figure id="fig-t2-live">
+      <div id="t2-live-mount"></div>
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 920 185" role="img" aria-label="Mô phỏng số lượng OS Thread bị ghim đồng thời khi gọi hàm C qua cgo ở tải cao theo Định luật Little">
+          <text class="svg-title" x="20" y="34">Số lượng Đầu bếp OS Thread (M) bị giam cứng trong C cùng lúc</text>
+          <text id="t2-threads-lbl" class="svg-mono" x="900" y="34" text-anchor="end"></text>
+          <rect class="bar-bg" x="20" y="48" width="880" height="32" rx="4"/>
+          <rect id="t2-bar-m" class="bar-warn" x="20" y="48" width="120" height="32" rx="4"/>
+
+          <text id="t2-verdict" class="svg-title" x="20" y="118"></text>
+          <text id="t2-detail" class="svg-sub" x="20" y="148"></text>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Mô hình minh họa (illustrative) theo Định luật Little: <code>Số M bị giữ ≈ RPS × Thời gian chạy 1 lệnh C</code>. Khi lệnh C kéo dài trên 20 µs, <code>sysmon</code> sẽ tách P và đẻ thêm OS Thread.</figcaption>
+    </figure>
+
+    <div class="interview-box">
+      <span class="chip ok">Chốt hạ phỏng vấn T2</span>
+      <h3>Khi nào chọn Pure Go, khi nào chấp nhận cgo?</h3>
+      <ul>
+        <li><b>Chọn Pure Go (Mặc định cho Proxy 50k RPS):</b> Các tác vụ TLS/AES-GCM/SHA/ChaCha20 (stdlib Go đã dùng assembly phần cứng) hoặc nén <code>klauspost/compress</code>. Không tốn phí <code>entersyscall</code>, stack vẫn nhẹ, build 1 file tĩnh duy nhất, an toàn bộ nhớ.</li>
+        <li><b>Chỉ chọn cgo khi:</b> Phải dùng thư viện đặc thù chưa có bản Go chuẩn (ví dụ FFmpeg xử lý video, SQLite nhúng, thư viện phần cứng GPU/HSM) HOẶC xử lý <b>lô dữ liệu rất lớn (vài MB/lần gọi)</b> sao cho thời gian chạy C tính bằng mili-giây làm chi phí cầu nối 100 ns trở nên không đáng kể — và luôn bọc ngoài bằng <b>Semaphore giới hạn số lệnh cgo chạy song song</b> để chống nổ OS Thread!</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="t3">
+    <div class="sec-head">
+      <p class="ve-label caps">Trade-off T3</p>
+      <h2>runtime.LockOSThread() khi thao tác Linux Network Namespace / eBPF (Tailscale, Teleport): Khi nào bắt buộc, và dùng sai sẽ phá hỏng gì?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip risk">Tình huống Căn phòng dây mạng riêng biệt của từng Đầu bếp</span>
+      <p>Trong Linux, khi phần mềm VPN như Tailscale hoặc CNI của Kubernetes gọi lệnh <code>unix.Setns()</code> để bước vào một <a class="ve-term" href="concepts/cgo-lockosthread.html#sec-netns" data-term="netns">Network Namespace</a> (phòng mạng riêng), nhân Linux <b>chỉ đổi phòng mạng cho đúng anh Đầu bếp OS Thread <code>M</code> đang đứng gọi lệnh đó</b> — Linux hoàn toàn không biết tờ phiếu <code>goroutine</code> là cái gì!<br>
+      Nếu bạn <b>quên gọi <a class="ve-term" href="concepts/cgo-lockosthread.html#sec-lockthread" data-term="lockosthread">runtime.LockOSThread()</a></b>, hai thảm họa âm thầm sẽ nổ ra:<br>
+      1. <b>Phiếu nhảy mất sang đầu bếp khác:</b> Ngay sau dòng <code>Setns(Phòng_Khách_A)</code>, goroutine tạm nhường CPU 1 tích tắc rồi được xếp cho Đầu bếp <code>M2</code> (đang đứng ở <i>Phòng Mạng Gốc của Host</i>) chạy tiếp → Mở nhầm cổng mạng ngay trên máy chủ gốc!<br>
+      2. <b>Đầu bếp bị "nhiễm bẩn" cầm phiếu của người khác:</b> Anh Đầu bếp <code>M1</code> vẫn đang đứng kẹt trong <i>Phòng_Khách_A</i> lại vô tư bốc tờ phiếu gửi log hệ thống ra chạy → Gửi nhầm dữ liệu nhạy cảm vào mạng của Khách A!</p>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip warn">Chìa khóa thị giác T3</span>
+      <p><b>Mọi trạng thái của Linux gắn theo Thread (<code>setns</code>, <code>unshare</code>, OpenGL context) đều yêu cầu dây xích <code>LockOSThread</code></b> để trói chặt "1 Phiếu G = 1 Đầu bếp M độc quyền". Và nếu đã làm bẩn phòng mà không dọn sạch về như cũ được, <b>hãy để goroutine kết thúc mà KHÔNG gọi Unlock</b> để Go tiêu hủy luôn anh đầu bếp đó!</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-t3-lock">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 340" role="img" aria-label="4 bước tai nạn khi đổi Network Namespace mà quên LockOSThread so với quy trình khóa và hoàn trả an toàn">
+          <path class="ve-e is-hot" data-s="2" d="M300 106H350"/>
+          <path class="ve-e is-hot" data-s="3" d="M300 236H350"/>
+          <g class="ve-at" data-s="4">
+            <path class="ve-e is-hot" d="M620 170H660"/>
+          </g>
+
+          <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M300 106H350'); --dur: 850ms"/>
+          <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M300 236H350'); --dur: 850ms"/>
+          <circle class="ve-tok" data-s="4" r="6" style="offset-path: path('M620 170H660'); --dur: 850ms"/>
+
+          <g class="ve-n" data-s="0 1 2 3 4">
+            <rect class="sh" x="25" y="62" width="275" height="88" rx="6"/>
+            <text x="162" y="96">Đầu bếp M1 (Ở Phòng A)</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="162" y="124">Vừa gọi setns(Phòng_A)</text>
+              <text class="sub" data-s="3" x="162" y="124">✕ Bốc nhầm G99 chạy ở A!</text>
+              <text class="sub" data-s="4" x="162" y="124">✓ Đã khóa chặt với G1</text>
+            </g>
+          </g>
+
+          <g class="ve-n" data-s="0 2">
+            <rect class="sh" x="25" y="192" width="275" height="88" rx="6"/>
+            <text x="162" y="226">Đầu bếp M2 (Phòng Gốc)</text>
+            <text class="sub" x="162" y="254">Chưa từng đổi namespace</text>
+          </g>
+
+          <g class="ve-at slot-risk" data-s="2">
+            <rect x="350" y="62" width="270" height="88" rx="6"/>
+            <text x="485" y="96">✕ Lỗi 1: G1 nhảy sang M2</text>
+            <text x="485" y="124">Mở socket nhầm Phòng Gốc!</text>
+          </g>
+
+          <g class="ve-at slot-risk" data-s="3">
+            <rect x="350" y="192" width="270" height="88" rx="6"/>
+            <text x="485" y="226">✕ Lỗi 2: M1 nhiễm Phòng A</text>
+            <text x="485" y="254">Làm hỏng goroutine khác!</text>
+          </g>
+
+          <g class="ve-at slot-ok" data-s="4">
+            <rect x="350" y="118" width="270" height="104" rx="6"/>
+            <text x="485" y="156">✓ Bật LockOSThread()</text>
+            <text x="485" y="186">Khóa 1-1: G1 dính chặt M1</text>
+          </g>
+
+          <g class="ve-at slot-ok" data-s="4">
+            <rect x="660" y="118" width="260" height="104" rx="6"/>
+            <text x="790" y="156">✓ Trả phòng hoặc Hủy M1</text>
+            <text x="790" y="186">Lỗi trả → Bỏ Unlock hủy M1</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/4">Bối cảnh: Goroutine G1 đang chạy trên Thread M1 và gọi lệnh hệ điều hành setns() để bước vào Phòng Mạng A mà quên gọi LockOSThread().</li>
+          <li data-n="2/4">Thảm họa 1 — Mất dấu phòng mạng: G1 vừa bị ngắt nhẹ (preempt hoặc cấp phát bộ nhớ), scheduler bốc G1 sang chạy tiếp trên M2 nên tạo socket nhầm ở phòng mạng mặc định!</li>
+          <li data-n="3/4">Thảm họa 2 — Lây nhiễm chéo: Thread M1 vẫn mang trạng thái Phòng Mạng A trên người nhưng lại quay về bể thread chung để chạy các goroutine khác của hệ thống!</li>
+          <li data-n="4/4">Mẫu chuẩn bắt buộc (Tailscale / CNI): Gọi LockOSThread() TRƯỚC khi setns; lưu file descriptor phòng gốc để trả lại trước khi UnlockOSThread(). Nếu trả phòng thất bại, thoát goroutine luôn mà KHÔNG Unlock — Go runtime từ 1.10+ sẽ chủ động khai tử M1 để không bao giờ làm bẩn bể thread!</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước T3">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Chú ý: Goroutine con được tạo bằng từ khóa <code>go</code> bên trong một goroutine đã lock sẽ KHÔNG kế thừa LockOSThread!</figcaption>
+    </figure>
+
+    <details>
+      <summary>Xem mẫu code Go chuẩn Production khi đổi Network Namespace an toàn tuyệt đối</summary>
+      <pre><code>func runInNetNS(targetNS int, fn func() error) error {
+    runtime.LockOSThread()
+    // Lưu lại phòng mạng gốc của thread hiện tại
+    origNS, err := unix.Open("/proc/self/task/" + strconv.Itoa(unix.Gettid()) + "/ns/net", unix.O_RDONLY, 0)
+    if err != nil {
+        runtime.UnlockOSThread()
+        return err
+    }
+    defer unix.Close(origNS)
+
+    if err := unix.Setns(targetNS, unix.CLONE_NEWNET); err != nil {
+        runtime.UnlockOSThread()
+        return err
+    }
+    runErr := fn()
+
+    // BẮT BUỘC trả về phòng gốc; nếu thất bại thì KHÔNG gọi UnlockOSThread
+    // để khi goroutine này thoát, Go sẽ tiêu hủy luôn OS thread đã bị nhiễm bẩn!
+    if err := unix.Setns(origNS, unix.CLONE_NEWNET); err == nil {
+        runtime.UnlockOSThread()
+    }
+    return runErr
+}</code></pre>
+    </details>
+  </section>
+
+  <section id="t4">
+    <div class="sec-head">
+      <p class="ve-label caps">Trade-off T4</p>
+      <h2>Tinh chỉnh GOMAXPROCS cao hơn CPU Quota vs Khớp đúng CPU Quota trong tải hỗn hợp (I/O + CPU): Có giúp tăng tốc chờ I/O không?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip info">Phá giải ngộ nhận kinh điển nhất khi cấu hình Pod Go trên Kubernetes</span>
+      <p>Rất nhiều kỹ sư nghĩ rằng: <i>"Pod của tôi được cấp <code>limits.cpu: 2</code>, nhưng ứng dụng vừa phải chờ gọi API/Database (I/O) vừa phải giải mã JSON (CPU), nên tôi đặt <a class="ve-term" href="concepts/gomaxprocs-cfs.html#sec-gomaxprocs" data-term="gomaxprocs">GOMAXPROCS = 8</a> để trong lúc chờ I/O thì các P khác tranh thủ chạy!"</i>.<br>
+      <b>Tại sao suy nghĩ này SAI hoàn toàn với Go?</b><br>
+      • Khi goroutine chờ mạng HTTP/DB, nó đã được tháo khỏi Quầy <code>P</code> cất lên <a class="ve-term" href="concepts/netpoll-syscall.html#sec-netpoll" data-term="netpoll">netpoll</a> trong tích tắc — <b>2 Quầy P vẫn rảnh 100% để nấu JSON cho request khác!</b><br>
+      • Khi goroutine chờ lệnh chặn đĩa/C, <code>sysmon</code> cũng đã tách Quầy <code>P</code> ra giao cho thread khác chạy!<br>
+      • Hậu quả của việc cố ép <code>GOMAXPROCS = 8</code> trên gói điện 2 CPU: Lúc 8 request cùng parse JSON một lượt, 8 lõi đốt sạch 200 ms quota điện chỉ trong <b>25 ms</b>, rồi cả Pod bị <a class="ve-term" href="concepts/gomaxprocs-cfs.html#sec-cfs" data-term="cfs-throttle">cầu dao CFS</a> khóa cứng suốt <b>75 ms</b> còn lại, cộng thêm bộ dọn rác GC tự đẻ ra 2 worker nền (25% của 8) thay vì 0.5 worker!</p>
+    </div>
+
+    <div class="interview-box">
+      <span class="chip ok">Chốt hạ phỏng vấn T4</span>
+      <h3>Bảng hướng dẫn chọn GOMAXPROCS chuẩn xác</h3>
+      <ul>
+        <li><b>Khi Pod có đặt <code>limits.cpu</code> (CFS Quota):</b> Luôn đặt <code>GOMAXPROCS = max(1, floor_hoặc_ceil(limits.cpu))</code> thông qua <a class="ve-term" href="concepts/gomaxprocs-cfs.html#sec-automaxprocs" data-term="automaxprocs">automaxprocs</a> hoặc cơ chế cgroup-aware mặc định từ <b>Go 1.25+</b>. Với quota lẻ (như <code>2.5 core</code>), làm tròn xuống <code>2</code> giúp triệt tiêu hoàn toàn CFS throttling cho dịch vụ nhạy cảm độ trễ p99; làm tròn lên <code>3</code> tận dụng nốt 0.5 core nhưng chấp nhận một lượng throttle nhỏ khi tải chạm đỉnh.</li>
+        <li><b>Khi nào mới đặt GOMAXPROCS cao hơn?</b> Khi và chỉ khi nhóm hạ tầng áp dụng mô hình <b>bỏ <code>limits.cpu</code> (chỉ giữ <code>requests.cpu</code>)</b> để tận dụng CPU nhàn rỗi trên Node — lúc đó đặt một mức trần hợp lý (ví dụ 4 hoặc 8 thay vì toàn bộ 64 core của Node) để vừa mượn được lực CPU dư khi cần, vừa không đẻ quá nhiều GC worker và tránh tranh chấp bộ nhớ.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="t5">
+    <div class="sec-head">
+      <p class="ve-label caps">Trade-off T5</p>
+      <h2>Buffered Channel kích thước = 1 cho kết quả bất đồng bộ 1 lần vs Hàm đồng bộ để người gọi (Caller) tự quản lý Concurrency?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip warn">Tình huống bàn đặt sẵn 1 chiếc khay trống vs Nấu trực tiếp trước mặt</span>
+      <p>Ở câu Q5 (Phần 2), ta đã biết dùng <a class="ve-term" href="concepts/channel-leak.html#sec-chan" data-term="unbuffered-chan">unbuffered channel</a> (size = 0) khi người gọi có thể bỏ về sớm vì timeout sẽ làm đầu bếp đứng kẹt vĩnh viễn (<a class="ve-term" href="concepts/channel-leak.html#sec-leak" data-term="goroutine-leak">goroutine leak</a>). Đổi sang <b><code>make(chan Result, 1)</code> (có đúng 1 ô đệm trống)</b> giúp đầu bếp dù về muộn không thấy khách đâu vẫn đặt được đĩa thức ăn lên khay trống rồi đi về nghỉ — <b>0% rò rỉ goroutine!</b><br>
+      <b>Nhưng câu hỏi sâu hơn của kiến trúc sư là:</b> Có nên viết mọi hàm thư viện theo kiểu <i>"tự bật goroutine ngầm bên trong rồi trả về một channel size = 1"</i> không, hay nên viết <b>hàm đồng bộ bình thường</b> để người gọi tự quyết định?</p>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip ok">Chìa khóa thị giác T5</span>
+      <p><b><code>chan size = 1</code> cứu đầu bếp khỏi đứng chờ vĩnh viễn, nhưng KHÔNG ngăn được việc món ăn đó vẫn ngốn gas và nguyên liệu vô ích sau khi khách đã bỏ về!</b> Vì thế châm ngôn vàng của Go là: <b>Hàm thư viện luôn viết đồng bộ nhận <code>ctx</code>; chỉ bọc <code>chan size = 1</code> ở rìa ngoài khi gọi một hàm cũ kỹ không chịu nghe chuông hủy <code>ctx</code></b>.</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-t5-chan">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 320" role="img" aria-label="Đối chiếu mẫu bọc goroutine với buffered channel size 1 và mẫu thực thi đồng bộ có truyền context hủy xuyên suốt">
+          <rect class="ve-bnd" x="20" y="16" width="435" height="282" rx="6"/>
+          <text class="ve-bnd-t" x="36" y="40">MẪU A · BỌC GO + MAKE(CHAN RES, 1)</text>
+
+          <rect class="ve-bnd" x="485" y="16" width="435" height="282" rx="6"/>
+          <text class="ve-bnd-t" x="501" y="40">MẪU B · HÀM ĐỒNG BỘ + CALLER TỰ QUẢN LÝ</text>
+
+          <g class="ve-n" data-s="0 1 2">
+            <rect class="sh" x="45" y="64" width="385" height="88" rx="6"/>
+            <text x="237" y="98">Có 1 ô đệm: Gửi xong thoát ngay!</text>
+            <text class="sub" x="237" y="126">✓ Không bao giờ kẹt leak nếu chỉ gửi 1 lần</text>
+          </g>
+
+          <g class="ve-n" data-s="0 2 3">
+            <rect class="sh" x="45" y="182" width="385" height="92" rx="6"/>
+            <text x="237" y="216">Nhược điểm ẩn phía sau</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="237" y="244">Goroutine con vẫn âm thầm đốt CPU/DB</text>
+              <text class="sub" data-s="2" x="237" y="244">✕ Gửi lần thứ 2 mà cap=1 vẫn kẹt như thường!</text>
+              <text class="sub" data-s="3" x="237" y="244">Chỉ dùng khi bọc thư viện mù context</text>
+            </g>
+          </g>
+
+          <g class="ve-n is-key" data-s="0 1 3">
+            <rect class="sh" x="510" y="64" width="385" height="88" rx="6"/>
+            <text x="702" y="98">func Fetch(ctx) (Res, error)</text>
+            <text class="sub" x="702" y="126">✓ Nghe chuông ctx hủy: Dừng ngay việc thừa!</text>
+          </g>
+
+          <g class="ve-n" data-s="0 1 3">
+            <rect class="sh" x="510" y="182" width="385" height="92" rx="6"/>
+            <text x="702" y="216">Caller dùng errgroup.SetLimit(N)</text>
+            <text class="sub" x="702" y="244">✓ Không sinh goroutine ngầm · Dễ test 100%</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/3">Cơ chế an toàn của chan cap = 1: Vì khay có sẵn 1 chỗ trống và chỉ có đúng 1 người gửi 1 lần, thao tác ch &lt;- res luôn hoàn tất tức thì dù người nhận đã timeout bỏ đi; sau đó cả channel lẫn kết quả thừa đều được GC tự động dọn sạch.</li>
+          <li data-n="2/3">Ba cái bẫy của mẫu bất đồng bộ ngầm: (1) Việc nặng bên trong vẫn chạy nốt gây tốn CPU/kết nối DB dù khách đã hủy; (2) Nếu ai đó sửa code gửi 2 kết quả vào chan cap=1 thì phần tử thứ 2 lại leak; (3) Stack trace khi panic bị cắt đứt khỏi hàm gọi ban đầu.</li>
+          <li data-n="3/3">Nguyên tắc thiết kế chuẩn Go: Viết mọi hàm nghiệp vụ ở dạng đồng bộ nhận context.Context đầu tiên. Khi người gọi muốn chạy song song nhiều việc thì dùng errgroup.WithContext ở tầng ngoài cùng; chỉ dùng mẫu chan cap=1 để "bọc cách ly" một lời gọi bên thứ ba không hề hỗ trợ hủy qua context.</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước T5">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Nếu chạy đua N bản sao song song (Hedged Requests — ai về đích trước lấy người đó), kích thước buffer của channel phải bằng đúng <code>N</code> (1 chỗ cho mỗi người gửi) để cả <code>N − 1</code> người về sau đều thoát an toàn.</figcaption>
+    </figure>
+
+    <details>
+      <summary>Xem đối chiếu code Go: Mẫu chuẩn Đồng bộ + <code>errgroup</code> vs Mẫu bọc cách ly bằng <code>chan cap = 1</code></summary>
+      <pre><code>// MẪU 1 (KHUYÊN DÙNG 95% TRƯỜNG HỢP): Hàm đồng bộ nhận ctx, Caller tự chọn cách chạy song song
+func QueryDB(ctx context.Context, id string) (Item, error) {
+    // Driver DB tự hủy truy vấn ngay trên dây mạng khi ctx hết hạn!
+    return db.FindWithContext(ctx, id)
+}
+
+// MẪU 2 (CHỈ DÙNG KHI BỌC THƯ VIỆN CŨ KHÔNG NHẬN CONTEXT): Bắt buộc buffer = 1!
+func CallLegacyBlockingSDK(ctx context.Context, req Payload) (Resp, error) {
+    ch := make(chan struct {
+        r   Resp
+        err error
+    }, 1) // cap = 1: Đảm bảo goroutine dưới đây KHÔNG BAO GIỜ bị kẹt khi ctx timeout!
+
+    go func() {
+        r, err := legacySDK.BlockingCallWithoutCtx(req)
+        ch &lt;- struct {
+            r   Resp
+            err error
+        }{r, err}
+    }()
+
+    select {
+    case out := &lt;-ch:
+        return out.r, out.err
+    case &lt;-ctx.Done():
+        return Resp{}, ctx.Err()
+    }
+}</code></pre>
+    </details>
+  </section>
+</main>
+<script src="assets/glossary.js"></script>
+<script>
+(function () {
+  var m1 = document.getElementById("t1-live-mount");
+  if (m1) {
+    m1.innerHTML =
+      '<div class="live-controls">' +
+        '<label>1. Lô log đổ về (λ) <span class="val-readout" id="t1-v-in">5000 lô/s</span>' +
+          '<input id="t1-in-rate" type="range" min="500" max="10000" step="500" value="5000"></label>' +
+        '<label>2. Kafka tiêu thụ nổi (μ) <span class="val-readout" id="t1-v-out">2000 lô/s</span>' +
+          '<input id="t1-out-rate" type="range" min="500" max="10000" step="500" value="2000"></label>' +
+        '<label>3. Trần Worker Pool (N) <span class="val-readout" id="t1-v-n">64 worker</span>' +
+          '<input id="t1-pool-n" type="range" min="16" max="512" step="16" value="64"></label>' +
+      '</div>';
+
+    var rIn = document.getElementById("t1-in-rate");
+    var rOut = document.getElementById("t1-out-rate");
+    var rN = document.getElementById("t1-pool-n");
+
+    function upd1() {
+      var lam = Number(rIn.value);
+      var mu = Number(rOut.value);
+      var n = Number(rN.value);
+      document.getElementById("t1-v-in").textContent = lam + " lô/s";
+      document.getElementById("t1-v-out").textContent = mu + " lô/s";
+      document.getElementById("t1-v-n").textContent = n + " worker";
+
+      var backlog10s = Math.max(n, (lam - mu) * 10 + n);
+      var unbMiB = Math.round((backlog10s * 256) / 1024);
+      var poolMiB = Math.max(1, Math.round((n * 256) / 1024));
+
+      document.getElementById("t1-lbl-top").textContent =
+        lam > mu ? ("✕ " + unbMiB.toLocaleString("en-US") + " MiB (" + backlog10s.toLocaleString("en-US") + " goroutine)") : ("Ổn định ~" + poolMiB + " MiB");
+      document.getElementById("t1-lbl-bot").textContent =
+        "✓ Khóa cứng: " + poolMiB + " MiB (" + n + " worker)";
+
+      var maxMiB = 8192;
+      var wUnb = Math.max(10, Math.min(880, Math.round((unbMiB / maxMiB) * 880)));
+      var wPool = Math.max(8, Math.min(880, Math.round((poolMiB / maxMiB) * 880)));
+      document.getElementById("t1-bar-unb").setAttribute("width", String(wUnb));
+      document.getElementById("t1-bar-pool").setAttribute("width", String(wPool));
+    }
+    rIn.addEventListener("input", upd1);
+    rOut.addEventListener("input", upd1);
+    rN.addEventListener("input", upd1);
+    upd1();
+  }
+
+  var m2 = document.getElementById("t2-live-mount");
+  if (m2) {
+    m2.innerHTML =
+      '<div class="live-controls">' +
+        '<label>1. Tốc độ gọi vào Proxy <span class="val-readout" id="t2-v-rps">50.000 RPS</span>' +
+          '<input id="t2-in-rps" type="range" min="5000" max="100000" step="5000" value="50000"></label>' +
+        '<label>2. Thời gian chạy 1 lệnh C <span class="val-readout" id="t2-v-dur">400 µs</span>' +
+          '<input id="t2-in-dur" type="range" min="10" max="5000" step="10" value="400"></label>' +
+      '</div>';
+
+    var iRps = document.getElementById("t2-in-rps");
+    var iDur = document.getElementById("t2-in-dur");
+
+    function upd2() {
+      var rps = Number(iRps.value);
+      var durUs = Number(iDur.value);
+      document.getElementById("t2-v-rps").textContent = rps.toLocaleString("en-US") + " RPS";
+      document.getElementById("t2-v-dur").textContent = durUs + " µs";
+
+      var pinnedM = Math.max(1, Math.round((rps * durUs) / 1000000));
+      var bridgeCpuPct = ((rps * 0.09) / 10000).toFixed(1);
+
+      document.getElementById("t2-threads-lbl").textContent = "~" + pinnedM + " OS Thread bị giữ đồng thời";
+      var bar = document.getElementById("t2-bar-m");
+      var w = Math.max(12, Math.min(880, Math.round((pinnedM / 300) * 880)));
+      bar.setAttribute("width", String(w));
+      bar.setAttribute("class", pinnedM > 64 ? "bar-risk" : (pinnedM > 16 ? "bar-warn" : "bar-ok"));
+
+      document.getElementById("t2-verdict").textContent =
+        pinnedM > 64
+          ? "✕ Báo động: " + pinnedM + " OS Thread bị khóa trong C cùng lúc — sysmon phải handoffp liên tục!"
+          : "✓ Số Thread bị ghim ở mức " + pinnedM + " — nhưng vẫn mất phí cầu nối cgo mỗi request.";
+      document.getElementById("t2-detail").textContent =
+        "Phí qua cầu cgo ước tính (~90 ns/lần): đốt ~" + bridgeCpuPct + "% của 1 lõi CPU chỉ để chuyển stack Go ↔ C.";
+    }
+    iRps.addEventListener("input", upd2);
+    iDur.addEventListener("input", upd2);
+    upd2();
+  }
+})();
+</script>
+</body>
+</html>

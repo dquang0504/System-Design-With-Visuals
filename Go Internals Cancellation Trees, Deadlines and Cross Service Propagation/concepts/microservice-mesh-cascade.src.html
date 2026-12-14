@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 2 · Microservice Mesh, Zombie Work và Bão Thử Lại (Retry Storm)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .slot-ok rect { fill: color-mix(in srgb, var(--ok) 18%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  .slot-risk rect { fill: color-mix(in srgb, var(--risk) 22%, var(--surface)); stroke: var(--risk); stroke-width: 2; }
+  .slot-ok text, .slot-risk text { fill: var(--text); font: 600 14px var(--font-mono); text-anchor: middle; }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="7 trang phụ nền tảng Context">
+    <a href="four-ctx-types.html">1. 4 loại Context</a>
+    <a href="microservice-mesh-cascade.html" aria-current="page">2. Lưới dịch vụ &amp; Retry</a>
+    <a href="grpc-http2-pgx-cancel.html">3. gRPC, RST &amp; pgx</a>
+    <a href="withoutcancel-detached.html">4. HTTP 202 &amp; WithoutCancel</a>
+    <a href="withvalue-struct-key.html">5. Struct Key WithValue</a>
+    <a href="timer-leak-afterfunc.html">6. Timer Leak &amp; AfterFunc</a>
+    <a href="fanout-shield-60s.html">7. Fan-out &amp; Khiên chắn</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-mesh">
+    <p class="eyebrow">Trang phụ nền tảng 2 / 7 · Vì sao một cái Database hơi chậm lại đánh sập cả 30 dịch vụ Go?</p>
+    <h1>Không truyền tín hiệu hủy qua mạng sẽ biến đơn hết hạn thành <span class="num">Thây ma (Zombie Work)</span> ăn cạn sạch kết nối Database</h1>
+    <p class="lead">Trang này giải thích tận gốc câu hỏi <b>Q2</b> (Lan truyền hủy xuyên 30 dịch vụ) và <b>T2</b> (Chia ngân sách thời gian từng chặng).</p>
+  </header>
+
+  <div class="story-banner" id="sec-zombie">
+    <span class="chip risk">Hiệu ứng Domino "Khách bấm Đặt Lại 3 lần" (Cascading Retry Storm)</span>
+    <p>Hãy tưởng tượng chuỗi 30 quầy dịch vụ Go của bạn dùng chung một Kho Dữ Liệu chỉ có tối đa <b>100 khe cắm (DB Connection Pool)</b>. Hôm nay Kho hơi chậm nhẹ (mất 2 giây mới trả lời, trong khi điện thoại khách hàng chỉ chờ tối đa <b>0.5 giây</b>):<br>
+    1. <b>Phút đầu (Đẻ ra Zombie Work):</b> Khách chờ 0.5 giây không thấy gì nên điện thoại tự ngắt. Nếu Quầy Lễ Tân <b>không báo hủy tiếp</b> xuống 5 quầy phía sau, cả 5 quầy đó vẫn cắm chặt vào Kho Dữ Liệu hì hục làm nốt một món ăn mà <b>chẳng còn ai nhận</b>!<br>
+    2. <b>5 giây sau (<span id="sec-storm">Bão Thử Lại — Retry Storm</span>):</b> Thấy lỗi, ứng dụng điện thoại tự động bấm <i>"Thử lại (Retry)"</i> thêm 3 lần nữa! Thế là <b>1 vị khách thật lại chiếm tới 4 khe cắm Database cùng lúc</b> (3 đơn thây ma cũ chưa chết + 1 đơn mới)! Chỉ cần 25 vị khách bấm Retry là <b>cạn sạch 100/100 khe cắm</b>, làm tê liệt toàn bộ 30 dịch vụ của công ty!</p>
+  </div>
+
+  <figure class="ve-steps" id="fig-mesh-domino">
+    <div class="frame" id="sec-budget">
+      <svg class="ve-svg" viewBox="0 0 920 315" role="img" aria-label="Đối chiếu chuỗi Microservices không truyền hủy bị nghẽn cứng bởi đơn Zombie so với chuỗi truyền Deadline cắt đứt đơn thừa ngay ở 500ms">
+        <rect class="ve-bnd" x="20" y="16" width="420" height="280" rx="6"/>
+        <text class="ve-bnd-t" x="36" y="40">KHÔNG TRUYỀN HỦY · ZOMBIE GIẾT CHẾT DB</text>
+
+        <rect class="ve-bnd" x="475" y="16" width="425" height="280" rx="6"/>
+        <text class="ve-bnd-t" x="491" y="40">TRUYỀN DEADLINE XUYÊN MẠNG · TỰ BẢO VỆ</text>
+
+        <g class="ve-n" data-s="0 1">
+          <rect class="sh" x="45" y="62" width="370" height="82" rx="6"/>
+          <text x="230" y="94">Khách ngắt ở 500ms rồi bấm Retry ×3</text>
+          <text class="sub" x="230" y="122">Các service sau không biết khách đã đi!</text>
+        </g>
+
+        <g class="ve-at slot-risk" data-s="2 3">
+          <rect x="45" y="182" width="370" height="92" rx="6"/>
+          <text x="230" y="218">✕ 3 đơn Zombie cũ + 1 đơn mới cùng chạy</text>
+          <text x="230" y="248">Tải ×4 → Vỡ sạch 100/100 kết nối DB!</text>
+        </g>
+
+        <g class="ve-n is-key" data-s="0 1 3">
+          <rect class="sh" x="500" y="62" width="375" height="82" rx="6"/>
+          <text x="687" y="94">Truyền hạn chót 500ms xuyên mọi chặng</text>
+          <text class="sub" x="687" y="122">Chặng 1 tốn 100ms → Chặng 2 chỉ còn 400ms!</text>
+        </g>
+
+        <g class="ve-at slot-ok" data-s="3">
+          <rect x="500" y="182" width="375" height="92" rx="6"/>
+          <text x="687" y="218">✓ Đúng 500ms: Giải phóng khe DB ngay!</text>
+          <text x="687" y="248">Đơn Retry mới vào có sẵn khe trống để chạy!</text>
+        </g>
+      </svg>
+    </div>
+    <div class="ve-player">
+      <ol class="ve-cap">
+        <li data-n="1/3">Khởi nguồn sự cố: Database chỉ hơi chậm ở một bảng phụ (Partial Degradation), khiến vài phần trăm request vượt quá ngưỡng chờ 500 ms của người dùng.</li>
+        <li data-n="2/3">Thảm họa khi đứt dây hủy: Đơn cũ hóa thành Zombie giữ chặt khóa dòng (row lock) và khe kết nối DB trong khi đơn Retry mới ập vào chồng chất lên nhau làm sập toàn diện cả những API không liên quan!</li>
+        <li data-n="3/3">Sức mạnh của Cross-Service Propagation + Per-Hop Budget: Tín hiệu hủy đi tới đâu dọn sạch goroutine và truy vấn DB tới đó; thậm chí nếu ngân sách còn lại dưới 5 ms thì chặng thứ 4 từ chối chạy luôn khỏi tốn công gọi DB vô ích!</li>
+      </ol>
+      <button data-go="-1" aria-label="Bước trước">←</button>
+      <button data-play>Play</button>
+      <input type="range" min="0" value="0" aria-label="Bước">
+      <button data-go="1" aria-label="Bước tiếp">→</button>
+    </div>
+    <figcaption><span class="fig-n"></span>Trong hệ thống lớn, hủy đơn kịp thời quan trọng không kém gì việc xử lý đơn nhanh.</figcaption>
+  </figure>
+</main>
+<script src="../assets/glossary.js"></script>
+</body>
+</html>

@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 3 · Stack 2 KB co giãn động và Chi phí đổi ngữ cảnh 150 ns</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .sim-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px 16px;
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    margin-bottom: 12px;
+  }
+  .sim-bar button {
+    font: 600 12.5px var(--font-mono);
+    padding: 7px 12px;
+    border-radius: var(--r-1);
+    border: 1px solid var(--border-bright);
+    background: var(--bg);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .sim-bar button.primary { background: var(--accent-dim); border-color: var(--accent); }
+  .svg-h { fill: var(--text); font: 600 15px var(--font-body); }
+  .svg-m { fill: var(--text-dim); font: 500 14px var(--font-mono); }
+  .b-bg { fill: var(--surface); stroke: var(--border-bright); stroke-width: 1.5; }
+  .b-used { fill: color-mix(in srgb, var(--ok) 35%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  .b-cap { fill: color-mix(in srgb, var(--accent) 14%, var(--surface)); stroke: var(--accent); stroke-width: 2; }
+  @media print { .sim-bar { display: none; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="9 trang phụ giải thích thuật ngữ">
+    <a href="g-m-p.html">1. G-M-P</a>
+    <a href="run-queues.html">2. Hàng đợi</a>
+    <a href="stack-context-switch.html" aria-current="page">3. Stack &amp; Context switch</a>
+    <a href="netpoll-syscall.html">4. Netpoll &amp; Syscall</a>
+    <a href="gomaxprocs-cfs.html">5. GOMAXPROCS &amp; CFS</a>
+    <a href="channel-leak.html">6. Leak &amp; Channel</a>
+    <a href="preemption-stw.html">7. Preemption &amp; STW</a>
+    <a href="cgo-lockosthread.html">8. cgo &amp; LockOSThread</a>
+    <a href="worker-pool-backpressure.html">9. Worker pool</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-stack">
+    <p class="eyebrow">Trang phụ nền tảng 3 / 9 · Bí mật đằng sau 100.000 Goroutines</p>
+    <h1>Stack của OS Thread là <span class="num">khối bê tông 8 MB</span>, còn Stack của Goroutine là <span class="num">chiếc bàn xếp 2 KB</span> tự nhân đôi khi chật</h1>
+    <p class="lead">Hiểu hai khái niệm <b>Stack Growth</b> và <b>User-space Context Switch</b> là bạn nắm trọn câu Q2.</p>
+  </header>
+
+  <div class="story-banner" id="sec-mn">
+    <span class="chip info">Tại sao OS Thread không dám bắt đầu nhỏ 2 KB như Goroutine?</span>
+    <p>Trong ngôn ngữ C hoặc OS Thread truyền thống, con trỏ bộ nhớ có thể trỏ lung tung vào biến trên Stack mà trình biên dịch không kiểm soát hết được — nếu tự ý bưng Stack dời sang chỗ nhớ mới rộng hơn thì các con trỏ cũ trỏ vào hư vô và nổ chương trình ngay! Vì không dời chỗ được, Linux buộc phải khoanh sẵn <b>8 MB địa chỉ ảo</b> ngay từ lúc mới đẻ Thread.<br>
+    Ngược lại, trình biên dịch Go biết chính xác mọi con trỏ nằm ở đâu! Nhờ vậy ở mô hình <a class="ve-term" href="stack-context-switch.html#sec-mn" data-term="m-n">M:N</a>, mỗi goroutine bắt đầu bằng chiếc bàn tý hon <b>2 KB</b>. Khi gọi hàm sâu vượt 2 KB, hàm <code>runtime.morestack</code> cấp ngay chiếc bàn mới <b>4 KB</b>, chép toàn bộ giấy tờ sang, chỉnh lại con trỏ rồi xóa bàn cũ! Đến kỳ dọn rác GC, nếu thấy bàn rộng thênh thang mà chỉ dùng dưới 1/4, GC lại tự thu nhỏ bàn về một nửa!</p>
+  </div>
+
+  <section>
+    <div class="sec-head">
+      <p class="ve-label caps">Thử nghiệm co giãn Stack</p>
+      <h2>Bấm gọi thêm hàm sâu dần để xem chiếc bàn 2 KB tự nhân đôi và tự thu gọn khi GC chạy</h2>
+    </div>
+
+    <figure id="fig-stack-sim">
+      <div id="stk-mount"></div>
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 900 190" role="img" aria-label="Thanh biểu diễn dung lượng Stack hiện tại của Goroutine tự nhân đôi từ 2KB lên 4KB, 8KB, 16KB và thu nhỏ khi GC quét">
+          <g id="stk-layer"></g>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Khung viền cam là kích thước chiếc bàn Stack đang cấp (2 → 4 → 8 → 16 KB); phần màu xanh là dữ liệu các hàm đang thực sự dùng.</figcaption>
+    </figure>
+  </section>
+
+  <section id="sec-ctxswitch">
+    <div class="sec-head">
+      <p class="ve-label caps">Đổi ca 150 ns vs 2.000 ns</p>
+      <h2>Tại sao đổi Goroutine lại nhanh gấp ~15 lần đổi OS Thread?</h2>
+    </div>
+    <div class="ve-table">
+      <table>
+        <thead>
+          <tr>
+            <th>Tiêu chí khi đổi người làm</th>
+            <th>Đổi 2 OS Thread (Hệ điều hành)</th>
+            <th>Đổi 2 Goroutine (Trong cùng 1 M)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><b>Ai đứng ra làm thủ tục?</b></td>
+            <td>Phải ngắt vào <b>Nhân hệ điều hành (Kernel Ring 0)</b> rồi quay ra Ring 3.</td>
+            <td>Tự đổi ngay trong <b>User Space</b> bằng hàm Go thông thường (0 lần gọi Kernel).</td>
+          </tr>
+          <tr>
+            <td><b>Số thanh ghi CPU phải cất giữ</b></td>
+            <td>Lưu toàn bộ: thanh ghi đa dụng, dấu phẩy động FPU, tập lệnh vector AVX/SIMD...</td>
+            <td>Chỉ đổi ở điểm gọi hàm an toàn nên chỉ lưu vài thanh ghi cốt lõi (<code>PC</code>, <code>SP</code>, <code>BP</code>).</td>
+          </tr>
+          <tr>
+            <td><b>Chi phí thời gian điển hình</b></td>
+            <td><b>~1.500 – 5.000 ns</b> (kèm nguy cơ nguội Cache/TLB).</td>
+            <td><b>~100 – 200 ns</b> (giữ nguyên độ ấm Cache trên cùng lõi CPU).</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<script src="../assets/glossary.js"></script>
+<script>
+(function () {
+  var mount = document.getElementById("stk-mount");
+  var layer = document.getElementById("stk-layer");
+  if (!mount || !layer) return;
+
+  mount.innerHTML =
+    '<div class="sim-bar">' +
+      '<button type="button" class="primary" id="btn-call">+ Gọi thêm hàm đệ quy (+1.2 KB)</button>' +
+      '<button type="button" id="btn-ret">− Hàm trả kết quả xong (−1.2 KB)</button>' +
+      '<button type="button" id="btn-gc">⚡ Chạy GC thu gọn bàn thừa</button>' +
+      '<button type="button" id="btn-rst">↺ Reset (2 KB)</button>' +
+    '</div>';
+
+  var usedKB = 0.8;
+  var capKB = 2;
+  var msg = "Khởi tạo goroutine mới: Cấp bàn 2 KB, đang dùng 0.8 KB.";
+
+  function render() {
+    var maxScale = 16;
+    var fullW = 840;
+    var wCap = Math.round((capKB / maxScale) * fullW);
+    var wUsed = Math.max(8, Math.round((usedKB / maxScale) * fullW));
+
+    layer.innerHTML =
+      '<text class="svg-h" x="30" y="34">' + msg + '</text>' +
+      '<text class="svg-m" x="30" y="62">Đang dùng: ' + usedKB.toFixed(1) + ' KB / Dung lượng bàn Stack hiện tại: ' + capKB + ' KB (Tối đa khung nhìn: 16 KB)</text>' +
+      '<rect class="b-bg" x="30" y="84" width="840" height="44" rx="6"/>' +
+      '<rect class="b-cap" x="30" y="84" width="' + wCap + '" height="44" rx="6"/>' +
+      '<rect class="b-used" x="30" y="88" width="' + wUsed + '" height="36" rx="5"/>' +
+      '<text class="svg-m" x="30" y="162">So sánh: 1 OS Thread trên Linux khoanh sẵn 8.192 KB (gấp ' + Math.round(8192 / capKB) + ' lần chiếc bàn hiện tại!)</text>';
+  }
+
+  document.getElementById("btn-call").addEventListener("click", function () {
+    if (usedKB + 1.2 > 15.6) {
+      msg = "Đã chạm trần mô phỏng 16 KB (Thực tế Go cho phép nở tới tận 1 GB trên máy 64-bit!).";
+      render();
+      return;
+    }
+    usedKB = Number((usedKB + 1.2).toFixed(1));
+    if (usedKB > capKB) {
+      var old = capKB;
+      while (capKB < usedKB) capKB *= 2;
+      msg = "⚡ Hết chỗ trên bàn " + old + " KB! runtime.morestack() tự cấp bàn mới " + capKB + " KB và chép dữ liệu sang!";
+    } else {
+      msg = "Gọi thêm hàm: Đang dùng " + usedKB.toFixed(1) + " KB, vẫn vừa khít trong bàn " + capKB + " KB.";
+    }
+    render();
+  });
+
+  document.getElementById("btn-ret").addEventListener("click", function () {
+    usedKB = Math.max(0.6, Number((usedKB - 1.2).toFixed(1)));
+    msg = "Hàm kết thúc: Phần đang dùng giảm còn " + usedKB.toFixed(1) + " KB (Bàn vẫn giữ " + capKB + " KB chờ tới đợt GC).";
+    render();
+  });
+
+  document.getElementById("btn-gc").addEventListener("click", function () {
+    if (capKB > 2 && usedKB <= capKB / 4) {
+      var old = capKB;
+      capKB = Math.max(2, capKB / 2);
+      msg = "✓ GC thấy dùng quá ít (" + usedKB.toFixed(1) + " KB <= 1/4 của " + old + " KB) → Tự thu nhỏ bàn về " + capKB + " KB trả RAM cho hệ thống!";
+    } else {
+      msg = "GC kiểm tra: Phần đang dùng (" + usedKB.toFixed(1) + " KB) vẫn trên 1/4 bàn " + capKB + " KB nên giữ nguyên đỡ tốn công chép.";
+    }
+    render();
+  });
+
+  document.getElementById("btn-rst").addEventListener("click", function () {
+    usedKB = 0.8;
+    capKB = 2;
+    msg = "Đã đặt lại goroutine mới tinh với bàn 2 KB.";
+    render();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 6 · Rò rỉ Timer trong vòng lặp Retry và context.AfterFunc (Go 1.21+)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .sim-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px 16px;
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    margin-bottom: 12px;
+  }
+  .sim-bar button {
+    font: 600 12.5px var(--font-mono);
+    padding: 7px 12px;
+    border-radius: var(--r-1);
+    border: 1px solid var(--border-bright);
+    background: var(--bg);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .sim-bar button.primary { background: var(--accent-dim); border-color: var(--accent); }
+  .svg-h { fill: var(--text); font: 600 15px var(--font-body); }
+  .svg-m { fill: var(--text-dim); font: 500 14px var(--font-mono); }
+  .c-ok { fill: color-mix(in srgb, var(--ok) 18%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  .c-risk { fill: color-mix(in srgb, var(--risk) 22%, var(--surface)); stroke: var(--risk); stroke-width: 2; }
+  @media print { .sim-bar { display: none; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="7 trang phụ nền tảng Context">
+    <a href="four-ctx-types.html">1. 4 loại Context</a>
+    <a href="microservice-mesh-cascade.html">2. Lưới dịch vụ &amp; Retry</a>
+    <a href="grpc-http2-pgx-cancel.html">3. gRPC, RST &amp; pgx</a>
+    <a href="withoutcancel-detached.html">4. HTTP 202 &amp; WithoutCancel</a>
+    <a href="withvalue-struct-key.html">5. Struct Key WithValue</a>
+    <a href="timer-leak-afterfunc.html" aria-current="page">6. Timer Leak &amp; AfterFunc</a>
+    <a href="fanout-shield-60s.html">7. Fan-out &amp; Khiên chắn</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-timerleak">
+    <p class="eyebrow">Trang phụ nền tảng 6 / 7 · Cái bẫy của từ khóa defer bên trong vòng lặp for</p>
+    <h1>Lệnh <code>defer cancel()</code> chỉ chạy khi <span class="num">thoát cả hàm</span>, không chạy khi kết thúc 1 vòng <code>for</code>!</h1>
+    <p class="lead">Trang này giúp bạn nhìn tận mắt hai cơ chế tối ưu bộ nhớ trong câu <b>Q6</b> (Rò rỉ Timer khi Retry) và <b>Trade-off T4</b> (<code>context.AfterFunc</code>).</p>
+  </header>
+
+  <div class="story-banner">
+    <span class="chip risk">1. Hai nơi bị phình bộ nhớ khi bạn quên gọi cancel() ngay cuối mỗi vòng Retry</span>
+    <p>Mỗi lần bạn gọi <code>subCtx, cancel := context.WithTimeout(parentCtx, 30*time.Second)</code> trong vòng lặp thử lại:<br>
+    • <b>Nơi bị ghim số 1 (Runtime Timer Heap):</b> Go nhét một quả đồng hồ đếm ngược 30 giây vào đống Timer toàn cục của Quầy P.<br>
+    • <b>Nơi bị ghim số 2 (Bản đồ <code>parentCtx.children</code>):</b> Con <code>subCtx</code> tự ghi tên mình vào sổ <code>children</code> của <code>parentCtx</code>.<br>
+    Nếu vòng lặp chạy lâu (ví dụ worker đọc stream sống hàng giờ) mà bạn viết <code>defer cancel()</code> bên trong thân vòng <code>for</code>, <b>không một lệnh <code>cancel()</code> nào được gọi cho tới khi hàm thoát</b>! Hàng vạn đồng hồ cũ và node con cứ phình to trong sổ <code>children</code> của Cha!</p>
+  </div>
+
+  <section>
+    <div class="sec-head">
+      <p class="ve-label caps">Thí nghiệm vòng lặp Retry</p>
+      <h2>Bấm chạy 5 lần thử lại để so sánh <code>defer cancel()</code> đặt sai chỗ với gọi <code>cancel()</code> trực tiếp mỗi vòng</h2>
+    </div>
+
+    <figure id="fig-tleak-sim">
+      <div id="tl-mount"></div>
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 880 205" role="img" aria-label="Mô phỏng số lượng Timer và child context bị giữ lại trong bộ nhớ khi dùng defer trong vòng lặp so với gọi cancel ngay mỗi vòng">
+          <g id="tl-layer"></g>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Cách sửa chuẩn nhất: Tách phần thân 1 lần thử ra một hàm con riêng <code>doOnce(ctx)</code> để <code>defer cancel()</code> chạy gọn ngay khi hết 1 lần thử!</figcaption>
+    </figure>
+  </section>
+
+  <div class="story-banner" id="sec-afterfunc">
+    <span class="chip ok">2. context.AfterFunc(ctx, cleanup) từ Go 1.21+ tiết kiệm RAM ra sao?</span>
+    <p>Trước Go 1.21, muốn đóng một socket hoặc hủy truy vấn khi <code>ctx</code> nổ, thư viện phải đẻ hẳn <b>1 goroutine đứng canh cửa</b>: <code>go func() { &lt;-ctx.Done(); conn.Close() }()</code> — ở 100.000 request đang bay, bạn tốn không <b>100.000 goroutine (~200 MB RAM) chỉ để ngồi nhìn đèn báo cháy</b>!<br>
+    Từ Go 1.21+, <code>stop := context.AfterFunc(ctx, cleanup)</code> móc trực tiếp hàm <code>cleanup</code> vào danh sách <code>children</code> của <code>cancelCtx</code> (<b>tốn 0 goroutine lúc đang chờ!</b>). Chỉ khi nào <code>ctx</code> thực sự bị hủy nó mới bật goroutine chạy <code>cleanup</code>; còn nếu request xong xuôi bình thường, bạn gọi <code>stop()</code> gỡ móc ra là xong!</p>
+  </div>
+</main>
+<script src="../assets/glossary.js"></script>
+<script>
+(function () {
+  var mount = document.getElementById("tl-mount");
+  var layer = document.getElementById("tl-layer");
+  if (!mount || !layer) return;
+
+  mount.innerHTML =
+    '<div class="sim-bar">' +
+      '<button type="button" class="primary" id="btn-bad">✕ Chạy 5 vòng Retry với defer cancel() trong for</button>' +
+      '<button type="button" id="btn-good">✓ Chạy 5 vòng Retry gọi cancel() ngay cuối vòng</button>' +
+      '<button type="button" id="btn-rst">↺ Reset</button>' +
+    '</div>';
+
+  var timers = 0;
+  var msg = "Sổ children của Cha đang sạch: 0 Timer treo.";
+
+  function draw() {
+    var cls = timers > 0 ? "c-risk" : "c-ok";
+    layer.innerHTML =
+      '<text class="svg-h" x="30" y="34">' + msg + '</text>' +
+      '<rect class="' + cls + '" x="30" y="56" width="400" height="120" rx="8"/>' +
+      '<text class="svg-h" x="230" y="96" text-anchor="middle">Đồng hồ treo trong Runtime Heap</text>' +
+      '<text class="svg-m" x="230" y="134" text-anchor="middle">' + timers + ' time.Timer chưa được gỡ</text>' +
+
+      '<rect class="' + cls + '" x="455" y="56" width="395" height="120" rx="8"/>' +
+      '<text class="svg-h" x="652" y="96" text-anchor="middle">Bản đồ parentCtx.children</text>' +
+      '<text class="svg-m" x="652" y="134" text-anchor="middle">Đang ghim cứng ' + timers + ' node timerCtx cũ</text>';
+  }
+
+  document.getElementById("btn-bad").addEventListener("click", function () {
+    timers += 5;
+    msg = "✕ Hàm chưa thoát nên defer chưa chạy! Bỏ quên thêm 5 quả đồng hồ vẫn tích tắc trong RAM!";
+    draw();
+  });
+
+  document.getElementById("btn-good").addEventListener("click", function () {
+    msg = "✓ Gọi cancel() ngay cuối mỗi lần thử: Gỡ sạch Timer và xóa tên khỏi sổ của Cha tức thì (+0 rò rỉ)!";
+    draw();
+  });
+
+  document.getElementById("btn-rst").addEventListener("click", function () {
+    timers = 0;
+    msg = "Đã dọn sạch sổ Timer.";
+    draw();
+  });
+
+  draw();
+})();
+</script>
+</body>
+</html>

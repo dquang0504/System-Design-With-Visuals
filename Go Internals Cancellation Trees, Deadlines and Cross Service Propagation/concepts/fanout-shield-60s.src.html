@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 7 · Phát loa hủy 15 nhánh Fan-out và Khiên chắn Giao dịch Không Thể Quay Đầu</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .slot-ok rect { fill: color-mix(in srgb, var(--ok) 18%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  .slot-warn rect { fill: color-mix(in srgb, var(--warn) 20%, var(--surface)); stroke: var(--warn); stroke-width: 2; }
+  .slot-risk rect { fill: color-mix(in srgb, var(--risk) 22%, var(--surface)); stroke: var(--risk); stroke-width: 2; }
+  .slot-ok text, .slot-warn text, .slot-risk text { fill: var(--text); font: 600 14px var(--font-mono); text-anchor: middle; }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="7 trang phụ nền tảng Context">
+    <a href="four-ctx-types.html">1. 4 loại Context</a>
+    <a href="microservice-mesh-cascade.html">2. Lưới dịch vụ &amp; Retry</a>
+    <a href="grpc-http2-pgx-cancel.html">3. gRPC, RST &amp; pgx</a>
+    <a href="withoutcancel-detached.html">4. HTTP 202 &amp; WithoutCancel</a>
+    <a href="withvalue-struct-key.html">5. Struct Key WithValue</a>
+    <a href="timer-leak-afterfunc.html">6. Timer Leak &amp; AfterFunc</a>
+    <a href="fanout-shield-60s.html" aria-current="page">7. Fan-out &amp; Khiên chắn</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-fanout">
+    <p class="eyebrow">Trang phụ nền tảng 7 / 7 · Phanh gấp 15 nhánh cùng lúc và Khi nào CẤM được đạp phanh!</p>
+    <h1>Đóng một channel sẽ <span class="num">phát loa cùng lúc</span> cho mọi người đang nghe — nhưng khâu đã trừ tiền thẻ khách thì phải <span class="num">bọc khiên chạy nốt</span>!</h1>
+    <p class="lead">Trang này làm rõ hai bài toán cực thực tế: <b>Explain Back E1</b> (hủy tức thì 15 nhánh Fan-out) và <b>Trade-off T5</b> (bảo vệ chuỗi ghi không có Transaction chung).</p>
+  </header>
+
+  <div class="story-banner">
+    <span class="chip info">1. Phép màu của lệnh close(done) trong Go (Giải mã câu E1)</span>
+    <p>Trong Go, nếu bạn gửi 1 tin nhắn vào channel (<code>ch &lt;- msg</code>), chỉ có <b>đúng 1 người</b> nhận được. Nhưng nếu bạn <b>ĐÓNG hẳn channel đó lại (<code>close(done)</code>)</b>, toàn bộ <b>15 hay 1.000 goroutine</b> đang cùng lắng nghe trên ống <code>&lt;-ctx.Done()</code> sẽ <b>đồng loạt mở khóa tỉnh dậy ngay trong cùng 1 tích tắc</b>!<br>
+    Khi hàm điều phối truyền cùng một đối tượng <code>ctx</code> có gắn nút hủy (qua <code>errgroup.WithContext</code>) làm tham số đầu tiên cho cả 15 lời gọi RPC/DB song song: ngay giây phút 1 nhánh trọng yếu báo lỗi, hàm <code>cancel()</code> đóng ống <code>done</code> lại → cả 14 nhánh còn lại nghe tiếng đóng ống liền gửi khung hủy mạng / hủy SQL ngay lập tức!</p>
+  </div>
+
+  <div class="story-banner">
+    <span class="chip warn">2. Khi nào Fail-Fast theo ctx.Err() lại gây tai họa mất tiền của khách? (Câu T5)</span>
+    <p>Nếu đang xử lý bước <b>chỉ đọc (Read-only)</b> hoặc tất cả nằm chung trong <b>1 SQL Transaction duy nhất</b> (hủy giữa chừng DB tự Rollback sạch sẽ), thì thấy khách cúp máy (<code>ctx.Err() != nil</code>) là nên dừng ngay để tiết kiệm tài nguyên.<br>
+    <b>NHƯNG</b> hãy xét quy trình thanh toán gồm 2 hệ thống rời nhau không có chung Transaction:<br>
+    • <b>Bước 1:</b> Gọi API cổng thanh toán quốc tế Stripe <b>đã trừ 2.000.000đ trong thẻ khách thành công!</b><br>
+    • <b>Bước 2:</b> Chuẩn bị ghi dòng <i>"Đã thu tiền đơn #99"</i> vào Database nội bộ thì đúng mili-giây đó Wi-Fi của khách bị rớt làm <code>r.Context()</code> bị hủy!<br>
+    Nếu Bước 2 mù quáng nghe theo <code>r.Context()</code> mà hủy lệnh ghi DB, <b>khách bị mất 2 triệu đồng nhưng đơn hàng trong hệ thống vẫn ghi là "Chưa thanh toán"</b>! Ở điểm không thể quay đầu này (Point of No Return), Bước 2 bắt buộc phải bọc <b>Khiên chắn <code>context.WithoutCancel(ctx)</code> + <code>WithTimeout(3s)</code></b> (kèm Idempotency Key / Outbox) để hoàn tất bằng được việc ghi sổ!</p>
+  </div>
+
+  <figure class="ve-steps" id="fig-shield">
+    <div class="frame">
+      <svg class="ve-svg" viewBox="0 0 920 295" role="img" aria-label="Sơ đồ điểm không thể quay đầu sau khi cổng thanh toán Stripe đã trừ tiền: phải dùng WithoutCancel bảo vệ bước ghi biên lai vào Database">
+        <path class="ve-e" data-s="1 2 3" d="M270 146H340"/>
+        <path class="ve-e is-hot" data-s="2" d="M600 110H660"/>
+        <path class="ve-e" data-s="3" d="M600 185H660"/>
+
+        <circle class="ve-tok" data-s="1" r="6" style="offset-path: path('M150 146H470'); --dur: 800ms"/>
+        <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M470 110H660'); --dur: 800ms"/>
+        <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M470 185H660'); --dur: 800ms"/>
+
+        <g class="ve-n" data-s="0 1">
+          <rect class="sh" x="25" y="102" width="245" height="88" rx="6"/>
+          <text x="147" y="136">Bước 1: Gọi Stripe API</text>
+          <text class="sub" x="147" y="164">✓ Đã trừ thẻ 2.000.000đ!</text>
+        </g>
+
+        <g class="ve-n is-key" data-s="0 1 2 3">
+          <rect class="sh" x="340" y="96" width="260" height="100" rx="6"/>
+          <text x="470" y="132">Điểm Không Thể Quay Đầu</text>
+          <text class="sub" x="470" y="162">Đúng lúc này khách rớt mạng!</text>
+        </g>
+
+        <g class="ve-at slot-risk" data-s="2">
+          <rect x="660" y="54" width="235" height="88" rx="6"/>
+          <text x="777" y="88">✕ Dùng tiếp r.Context()</text>
+          <text x="777" y="116">Mất tiền mà không có đơn!</text>
+        </g>
+
+        <g class="ve-at slot-ok" data-s="3">
+          <rect x="660" y="154" width="235" height="88" rx="6"/>
+          <text x="777" y="188">✓ Bọc Khiên WithoutCancel</text>
+          <text x="777" y="216">Ghi xong biên lai an toàn!</text>
+        </g>
+      </svg>
+    </div>
+    <div class="ve-player">
+      <ol class="ve-cap">
+        <li data-n="1/3">Trước khi trừ tiền: Nếu khách hủy đơn, ta dừng ngay (Fail-Fast) — chưa có đồng nào bị trừ, hoàn toàn sạch sẽ.</li>
+        <li data-n="2/3">Sai lầm chết người sau khi tiền đã rời ví khách: Khách rớt Wi-Fi ngay sau khi Stripe báo thành công; nếu dùng tiếp r.Context() đã hủy để lưu biên lai vào DB thì lệnh lưu sẽ thất bại, gây lệch sổ đối soát nghiêm trọng!</li>
+        <li data-n="3/3">Thiết kế chuẩn tài chính: Mọi bước ghi nhận trạng thái nội bộ sau một tác động bên ngoài không thể rollback phải được bọc khiên context.WithoutCancel(ctx) kèm timeout ngắn riêng (và cơ chế đối soát webhook dự phòng).</li>
+      </ol>
+      <button data-go="-1" aria-label="Bước trước">←</button>
+      <button data-play>Play</button>
+      <input type="range" min="0" value="0" aria-label="Bước">
+      <button data-go="1" aria-label="Bước tiếp">→</button>
+    </div>
+    <figcaption><span class="fig-n"></span>Phân biệt rõ "Trước điểm cam kết (Fail-fast)" và "Sau điểm cam kết bên ngoài (Shielded Commit)" là dấu hiệu của một kỹ sư thiết kế hệ thống dày dạn.</figcaption>
+  </figure>
+</main>
+<script src="../assets/glossary.js"></script>
+</body>
+</html>

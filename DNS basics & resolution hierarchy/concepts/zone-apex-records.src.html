@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 4 · Tại sao luật DNS cấm CNAME ở chung với MX/SOA và "đè hỏng" nghĩa là gì?</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .slot-ok rect {
+    fill: color-mix(in srgb, var(--ok) 18%, var(--surface));
+    stroke: var(--ok);
+    stroke-width: 2;
+  }
+  .slot-warn rect {
+    fill: color-mix(in srgb, var(--warn) 20%, var(--surface));
+    stroke: var(--warn);
+    stroke-width: 2;
+  }
+  .slot-risk rect {
+    fill: color-mix(in srgb, var(--risk) 22%, var(--surface));
+    stroke: var(--risk);
+    stroke-width: 2;
+  }
+  .slot-dim rect {
+    fill: var(--surface);
+    stroke: var(--border-bright);
+    stroke-width: 1.5;
+    stroke-dasharray: 5 4;
+  }
+  .slot-ok text, .slot-warn text, .slot-risk text, .slot-dim text {
+    fill: var(--text);
+    font: 600 14px var(--font-mono);
+    text-anchor: middle;
+  }
+  .slot-dim text {
+    fill: var(--text-dim);
+  }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="Các trang phụ giải thích thuật ngữ">
+    <a href="dns-ip-ttl.html">1. DNS &amp; TTL</a>
+    <a href="isp-stub-firewall.html">2. Stub, ISP &amp; Firewall</a>
+    <a href="bgp-anycast.html">3. BGP &amp; Anycast</a>
+    <a href="zone-apex-records.html" aria-current="page">4. Zone Apex &amp; CNAME</a>
+    <a href="split-horizon-vpc.html">5. VPC &amp; Split-Horizon</a>
+    <a href="tcp-pool-k8s-pod.html">6. TCP Pool &amp; K8s Pod</a>
+    <a href="udp53-doh-dot-dnssec.html">7. UDP/53, DoH &amp; DNSSEC</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-apex">
+    <p class="eyebrow">Trang phụ nền tảng 4 / 7 · Giải thích tận gốc cơ chế bên trong máy chủ</p>
+    <h1>CNAME không tự xóa chữ trên ổ cứng — nó cài một <span class="num">lệnh bẻ lái cưỡng bức</span> vào Cache làm mù sạch các dòng bên dưới</h1>
+    <p class="lead">Hiểu rõ vì sao những người tạo ra DNS không hề "rảnh rỗi sinh nông nổi" khi cấm <b>CNAME</b> đứng chung với các dòng khác, và chuyện gì thực sự xảy ra nếu ta cố tình cho chúng ở chung.</p>
+  </header>
+
+  <div class="story-banner" id="sec-why-ban">
+    <span class="chip warn">1. Mắc mớ gì mấy ông làm luật DNS lại cấm CNAME ở chung với dòng khác?</span>
+    <p>Khi thiết kế DNS năm 1987, chữ <a class="ve-term" href="zone-apex-records.html#sec-why-ban" data-term="cname">CNAME</a> (<i>Canonical Name</i> = Tên chính thức) được định nghĩa như một <b>dấu bằng toán học tuyệt đối (<code>A = B</code>)</b>: <i>"Cái tên A này chỉ là biệt danh thôi, TÊN THẬT cho mọi mặt của nó là B!"</i> (giống như tuyên bố <i>"Ông Ba Trà Sữa và ông Nguyễn Văn Ba là CÙNG MỘT NGƯỜI"</i>).<br>
+    Vì định nghĩa <code>A = B</code> đó, mọi tổng đài trung gian trên thế giới (như Viettel, VNPT, Google <code>8.8.8.8</code>) đều được lập trình cứng một dòng lệnh phản xạ:<br>
+    <code>NẾU trong bộ nhớ Cache thấy dòng "A có CNAME là B" → KHÔNG CẦN HỎI SỔ GỐC CỦA A NỮA, BẺ LÁI MỌI CÂU HỎI (DÙ LÀ HỎI WEB HAY HỎI EMAIL) SANG THẲNG B!</code></p>
+  </div>
+
+  <div class="story-banner" id="sec-auth">
+    <span class="chip risk">2. Vậy "đè hỏng" là đè thế nào nếu cố tình viết CNAME chung với MX ở tên gốc?</span>
+    <p>Chữ <b>"đè hỏng"</b> không có nghĩa là chữ CNAME tự ăn mất hay xóa mất dòng chữ <code>MX</code> trong file của bạn! Mà là <b>một vụ tai nạn dây chuyền 2 bước trong bộ nhớ Cache của nhà mạng</b>:<br>
+    • <b>Phút thứ 1 (Khách vào xem Web):</b> Khách gõ tên gốc <a class="ve-term" href="zone-apex-records.html#sec-apex" data-term="zone-apex">trasuangon.vn</a>. Tổng đài nhà mạng vào sổ của bạn thấy dòng 1 ghi <code>CNAME quay-aws.elb.com</code>, liền chép ngay vào Cache của nhà mạng câu kết luận: <b>"trasuangon.vn = quay-aws.elb.com"</b>.<br>
+    • <b>Phút thứ 2 (Đối tác gửi Email):</b> Bưu tá hỏi nhà mạng: <i>"Hòm thư Email (<code>MX</code>) của <code>trasuangon.vn</code> ở đâu?"</i>. Nhà mạng mở Cache của nó ra thấy câu <code>trasuangon.vn = quay-aws.elb.com</code> vừa lưu lúc nãy → <b>Nó chặn ngay tại cửa Cache, KHÔNG THÈM QUAY VỀ SỔ CỦA BẠN ĐỂ ĐỌC DÒNG SỐ 2 (<code>MX</code>) NỮA!</b> Dòng <code>MX</code> của bạn nằm ngay dưới dòng <code>CNAME</code> nhưng bị làm cho vô hình hoàn toàn ("bị đè mù"), còn bưu tá bị đá sang máy chủ web của AWS và bị trả thư về vì AWS không có hòm thư của bạn!</p>
+  </div>
+
+  <figure class="ve-steps" id="fig-zone-crime">
+    <div class="frame">
+      <svg class="ve-svg" viewBox="0 0 940 385" role="img" aria-label="Mô phỏng 5 bước cơ chế Cache của tổng đài trung gian bị dòng CNAME đánh lừa làm mù dòng MX bên dưới và cách ALIAS hóa giải">
+        <path class="ve-e" data-s="1" d="M245 96H340"/>
+        <path class="ve-e" data-s="1" d="M600 96H660"/>
+
+        <path class="ve-e is-hot" data-s="2 3" d="M245 245H340"/>
+        <g class="ve-at" data-s="3">
+          <path class="ve-e is-hot" d="M470 288V338H790V308"/>
+        </g>
+
+        <path class="ve-e is-hot" data-s="4" d="M245 245H340"/>
+        <path class="ve-e is-hot" data-s="4" d="M600 197H660"/>
+
+        <circle class="ve-tok" data-s="1" r="6" style="offset-path: path('M245 96H660'); --dur: 1100ms"/>
+        <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M245 245H340'); --dur: 800ms"/>
+        <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M245 245H470V338H790V308'); --dur: 1400ms"/>
+        <circle class="ve-tok" data-s="4" r="6" style="offset-path: path('M245 245H660'); --dur: 1100ms"/>
+
+        <g class="ve-n" data-s="0 1">
+          <rect class="sh" x="25" y="54" width="220" height="84" rx="6"/>
+          <text x="135" y="88">1. Khách vào xem Web</text>
+          <text class="sub" x="135" y="114">Hỏi web trasuangon.vn</text>
+        </g>
+
+        <g class="ve-n" data-s="0 2 3 4">
+          <rect class="sh" x="25" y="202" width="220" height="86" rx="6"/>
+          <text x="135" y="236">2. Bưu tá gửi Email</text>
+          <g class="ve-vals">
+            <text class="sub" data-s="0" x="135" y="262">Hỏi hòm thư MX</text>
+            <text class="sub" data-s="3" x="135" y="262">✕ Báo lỗi: Rớt Email!</text>
+            <text class="sub" data-s="4" x="135" y="262">✓ Gửi đúng vào Gmail!</text>
+          </g>
+        </g>
+
+        <g class="ve-n is-key" data-s="0 1 2 3 4">
+          <rect class="sh" x="340" y="54" width="260" height="234" rx="6"/>
+          <text x="470" y="88">Cache Tổng đài 8.8.8.8</text>
+          <text class="sub" x="470" y="114">(Đứng chắn ở giữa)</text>
+        </g>
+
+        <g class="ve-at slot-warn" data-s="1">
+          <rect x="358" y="146" width="224" height="64" rx="5"/>
+          <text x="470" y="172">Lưu vào Cache:</text>
+          <text x="470" y="194">trasuangon = quay-aws!</text>
+        </g>
+
+        <g class="ve-at slot-risk" data-s="2 3">
+          <rect x="358" y="146" width="224" height="122" rx="5"/>
+          <text x="470" y="176">✕ Thấy CNAME trong Cache</text>
+          <text x="470" y="202">KHÔNG hỏi sổ gốc nữa!</text>
+          <text x="470" y="228">Tự bẻ lái bưu tá</text>
+          <text x="470" y="252">sang thẳng máy AWS!</text>
+        </g>
+
+        <g class="ve-at slot-ok" data-s="4">
+          <rect x="358" y="146" width="224" height="110" rx="5"/>
+          <text x="470" y="178">✓ Chỉ lưu số A (Web)</text>
+          <text x="470" y="206">Ai hỏi Email MX vẫn</text>
+          <text x="470" y="234">vào sổ gốc đọc dòng 2!</text>
+        </g>
+
+        <g class="ve-n" data-s="0 1 2 4">
+          <rect class="sh" x="660" y="34" width="255" height="206" rx="6"/>
+          <text x="787" y="66">Sổ gốc trasuangon.vn</text>
+          <text class="sub" x="787" y="90">(Giả sử cố viết cả 2 dòng)</text>
+        </g>
+
+        <g class="ve-at slot-risk" data-s="0 1 2 3">
+          <rect x="678" y="106" width="220" height="52" rx="5"/>
+          <text x="788" y="128">Dòng 1: CNAME</text>
+          <text x="788" y="148">→ quay-aws.elb.com</text>
+        </g>
+
+        <g class="ve-at slot-ok" data-s="4">
+          <rect x="678" y="106" width="220" height="52" rx="5"/>
+          <text x="788" y="128">Dòng 1: ALIAS dịch sẵn</text>
+          <text x="788" y="148">→ Trả số A 52.84.12.9</text>
+        </g>
+
+        <g class="ve-at slot-ok" data-s="0 1 4">
+          <rect x="678" y="170" width="220" height="54" rx="5"/>
+          <text x="788" y="193">Dòng 2: Hòm thư MX</text>
+          <text x="788" y="213">→ hom-thu-gmail.com</text>
+        </g>
+
+        <g class="ve-at slot-dim" data-s="2 3">
+          <rect x="678" y="170" width="220" height="54" rx="5"/>
+          <text x="788" y="193">Dòng 2: MX vẫn nằm đây</text>
+          <text x="788" y="213">nhưng BỊ BỎ QUA (MÙ)!</text>
+        </g>
+
+        <g class="ve-n" data-s="0 3">
+          <rect class="sh" x="660" y="254" width="255" height="54" rx="6"/>
+          <text x="787" y="278">Máy chia tải Web AWS</text>
+          <text class="sub" x="787" y="298">Không hề có hòm thư MX!</text>
+        </g>
+      </svg>
+    </div>
+    <div class="ve-player">
+      <ol class="ve-cap">
+        <li data-n="1/4">Bước 1 — Gài mìn vào Cache: Giả sử bạn cố nhét cả Dòng 1 (CNAME) và Dòng 2 (MX) vào sổ gốc. Khi người đầu tiên vào xem Web, Tổng đài 8.8.8.8 đọc trúng Dòng 1 liền lưu vào Cache của nó câu lệnh: "trasuangon.vn CHÍNH LÀ quay-aws.elb.com!".</li>
+        <li data-n="2/4">Bước 2 — Dòng MX bị làm mù ("Đè hỏng"): Ít phút sau, bưu tá gửi Email tới hỏi 8.8.8.8 xin dòng MX. Vì trong Cache của 8.8.8.8 đã có lệnh CNAME, nó KHÔNG QUAY LẠI SỔ GỐC CỦA BẠN NỮA — Dòng 2 (MX) dù vẫn nằm nguyên trong sổ nhưng không ai thèm đọc tới!</li>
+        <li data-n="3/4">Bước 3 — Hệ quả rớt Email &amp; vỡ quyền quản lý: Tổng đài 8.8.8.8 tự ý đá bưu tá xuống hỏi Máy chia tải Web của AWS ở góc dưới. Máy AWS trả lời "Tôi không có hòm thư nào cả!" khiến Email bị hủy! (Tương tự, ai hỏi chủ sở hữu NS/SOA cũng bị đá sang AWS). Vì tai nạn chắc chắn xảy ra này nên luật RFC 1034 mới cấm tiệt CNAME ở chung với dòng khác!</li>
+        <li data-n="4/4">Bước 4 — ALIAS / CNAME Flattening gỡ mìn thế nào: Thay vì trả câu "CNAME" cho 8.8.8.8 lưu bậy vào Cache, máy chủ DNS của bạn tự đi lấy số IP hiện tại của AWS rồi chỉ trả về "Bản ghi A 52.84.12.9" (chỉ có tác dụng cho Web). Nhờ vậy khi bưu tá hỏi Email MX, 8.8.8.8 vẫn vào sổ gốc đọc đúng Dòng 2!</li>
+      </ol>
+      <button data-go="-1" aria-label="Bước trước">←</button>
+      <button data-play>Play</button>
+      <input type="range" min="0" value="0" aria-label="Bước">
+      <button data-go="1" aria-label="Bước tiếp">→</button>
+    </div>
+    <figcaption><span class="fig-n"></span>Bấm Play từ Bước 1 tới Bước 3 để thấy tận mắt chữ "đè hỏng": Dòng 1 làm bộ nhớ Cache ở giữa chặn đứng đường vào Dòng 2, biến Dòng 2 thành vô hình.</figcaption>
+  </figure>
+
+  <section id="sec-records">
+    <div class="sec-head">
+      <p class="ve-label caps">Tại sao ở nhánh phụ www lại không sao?</p>
+      <h2>Khác biệt giữa nhánh con <code>www.trasuangon.vn</code> và trang bìa gốc <code>trasuangon.vn</code></h2>
+    </div>
+    <p>Ở nhánh phụ <code>www.trasuangon.vn</code>, chẳng ai gửi Email tới <code>lienhe@www.trasuangon.vn</code> cả (không cần dòng <code>MX</code>), và nó cũng không phải trang bìa gốc nên không cần giữ giấy khai sinh <code>SOA / NS</code>. Vì <code>www</code> chỉ có duy nhất 1 nhiệm vụ là mở Web, cho <code>CNAME</code> đứng một mình ở <code>www</code> thì dù Cache có bẻ lái 100% sang AWS cũng hoàn toàn đúng ý bạn!</p>
+
+    <div class="ve-table" id="sec-cname">
+      <table>
+        <thead>
+          <tr>
+            <th>Tên bản ghi</th>
+            <th>Ví dụ thực tế</th>
+            <th>Cơ chế thật trong máy chủ DNS</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><b>A / AAAA</b></td>
+            <td><code>trasuangon.vn → 198.51.100.10</code></td>
+            <td>Chỉ trả lời cho câu hỏi "Số nhà IPv4/IPv6 để mở kết nối là gì?", <b>không ảnh hưởng</b> tới dòng MX hay SOA ở chung.</td>
+          </tr>
+          <tr>
+            <td><b>CNAME</b></td>
+            <td><code>www → quay-aws.elb.com</code></td>
+            <td>Ghi vào Cache câu lệnh <b>"Tên trái = Tên phải cho MỌI loại câu hỏi"</b> → bẻ lái tất cả MX, NS, TXT sang tên phải.</td>
+          </tr>
+          <tr>
+            <td><b>MX</b></td>
+            <td><code>@ → hom-thu-gmail.com</code></td>
+            <td>Chỉ định máy chủ nhận thư điện tử <code>@trasuangon.vn</code> (bắt buộc nằm ở tên gốc <code>@</code>).</td>
+          </tr>
+          <tr>
+            <td><b>SOA &amp; NS</b></td>
+            <td><code>@ → ns1.cloudflare.com</code></td>
+            <td>Giấy khai sinh bắt buộc phải có ở tên gốc <code>@</code> để Internet biết tổng đài nào là chủ thực sự của tên miền.</td>
+          </tr>
+          <tr id="sec-flat">
+            <td><b>ALIAS / Flattening</b></td>
+            <td><code>@ → quay-aws.elb.com (trả ra A)</code></td>
+            <td>Chủ sổ tự hỏi ngầm IP của AWS rồi trả ra bản ghi <b>A</b> bình thường để Cache nhà mạng không bị gài lệnh bẻ lái.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<script src="../assets/glossary.js"></script>
+</body>
+</html>

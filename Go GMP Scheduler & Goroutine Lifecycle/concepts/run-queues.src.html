@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 2 · Hàng đợi Local, Global, ô runnext và Work Stealing</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .sim-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px 16px;
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    margin-bottom: 12px;
+  }
+  .sim-bar button {
+    font: 600 12.5px var(--font-mono);
+    padding: 7px 12px;
+    border-radius: var(--r-1);
+    border: 1px solid var(--border-bright);
+    background: var(--bg);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .sim-bar button.primary { background: var(--accent-dim); border-color: var(--accent); }
+  .svg-h { fill: var(--text); font: 600 15px var(--font-body); }
+  .svg-m { fill: var(--text-dim); font: 500 14px var(--font-mono); }
+  .b-card { fill: var(--surface); stroke: var(--border-bright); stroke-width: 1.5; }
+  .b-hot { fill: color-mix(in srgb, var(--accent) 18%, var(--surface)); stroke: var(--accent); stroke-width: 2; }
+  .b-ok { fill: color-mix(in srgb, var(--ok) 18%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  @media print { .sim-bar { display: none; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="9 trang phụ giải thích thuật ngữ">
+    <a href="g-m-p.html">1. G-M-P</a>
+    <a href="run-queues.html" aria-current="page">2. Hàng đợi</a>
+    <a href="stack-context-switch.html">3. Stack &amp; Context switch</a>
+    <a href="netpoll-syscall.html">4. Netpoll &amp; Syscall</a>
+    <a href="gomaxprocs-cfs.html">5. GOMAXPROCS &amp; CFS</a>
+    <a href="channel-leak.html">6. Leak &amp; Channel</a>
+    <a href="preemption-stw.html">7. Preemption &amp; STW</a>
+    <a href="cgo-lockosthread.html">8. cgo &amp; LockOSThread</a>
+    <a href="worker-pool-backpressure.html">9. Worker pool</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-local">
+    <p class="eyebrow">Trang phụ nền tảng 2 / 9 · Bốn ngăn xếp phiếu của một Quầy bếp P</p>
+    <h1>Phiếu mới luôn nhảy vào <span class="num">ô nóng runnext</span> trước, đẩy phiếu cũ xuống khay 256 chỗ, và quầy rảnh tự sang <span class="num">xin nửa khay</span> của bạn</h1>
+    <p class="lead">Hiểu cách phiếu di chuyển qua 4 ngăn này giúp bạn giải thích trọn vẹn câu Q1 trong mọi buổi phỏng vấn Go.</p>
+  </header>
+
+  <div class="story-banner" id="sec-runnext">
+    <span class="chip info">Giải nghĩa 4 cơ chế xếp đơn trong Nhà hàng Bếp Go</span>
+    <p>• <b>1. Ô đơn nóng (<code>runnext</code>):</b> Một chiếc đĩa nhỏ chỉ dựng đúng <b>1 tờ phiếu duy nhất</b> đặt sát tay phải đầu bếp. Khi bạn gọi <code>go f()</code> hoặc gửi dữ liệu vào channel đánh thức một goroutine khác, tờ phiếu mới được đặt thẳng vào <code>runnext</code> để nấu kế tiếp ngay trên dữ liệu đang nóng hổi trong Cache CPU! Nếu trong <code>runnext</code> đã có phiếu khác nằm sẵn, phiếu cũ đó bị đẩy xuống cuối Khay riêng.<br>
+    • <b>2. Khay riêng (<code>Local Run Queue</code>):</b> Khay 256 ngăn của riêng Quầy P đó. Nếu đầy quá 256 ngăn, đầu bếp gom một nửa (128 phiếu) đem ra treo lên Bảng chung.<br>
+    • <b>3. Bảng đơn chung (<code id="sec-global">Global Run Queue</code>):</b> Treo giữa nhà hàng, có ổ khóa Mutex. Cứ mỗi <b>61 món nấu xong</b>, đầu bếp bắt buộc ra Bảng chung lấy 1 tờ về nấu trước để không tờ nào bị bỏ quên.<br>
+    • <b>4. Sang quầy bạn xin đơn (<code id="sec-steal">Work Stealing</code>):</b> Quầy P1 hết sạch việc sẽ ngó sang Quầy P2 và bốc đúng <b>một nửa số đơn</b> trong khay của P2 đem về nấu phụ!</p>
+  </div>
+
+  <section>
+    <div class="sec-head">
+      <p class="ve-label caps">Bàn thí nghiệm tương tác</p>
+      <h2>Tự tay bấm tạo phiếu mới, nấu món và cho Quầy P2 sang xin nửa khay đơn</h2>
+    </div>
+
+    <figure id="fig-rq-sim">
+      <div id="rq-mount"></div>
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 900 265" role="img" aria-label="Mô phỏng tương tác hoạt động của ô runnext, Local Run Queue, Global Run Queue và Work Stealing sang Quầy P2">
+          <g id="rq-layer"></g>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Thử bấm <b>+ Tạo phiếu go f()</b> liên tiếp 4 lần: bạn sẽ thấy phiếu mới nhất luôn chiếm ô <code>runnext</code> và đẩy phiếu trước đó xuống Khay riêng!</figcaption>
+    </figure>
+  </section>
+</main>
+<script src="../assets/glossary.js"></script>
+<script>
+(function () {
+  var mount = document.getElementById("rq-mount");
+  var layer = document.getElementById("rq-layer");
+  if (!mount || !layer) return;
+
+  mount.innerHTML =
+    '<div class="sim-bar">' +
+      '<button type="button" class="primary" id="btn-spawn">+ Tạo phiếu go f() vào P1</button>' +
+      '<button type="button" id="btn-cook">► Đầu bếp P1 nấu 1 món</button>' +
+      '<button type="button" id="btn-tick61">⚡ Chạm nhịp thứ 61 (Check Global)</button>' +
+      '<button type="button" id="btn-steal">⇄ Quầy P2 rảnh sang xin nửa khay P1</button>' +
+      '<button type="button" id="btn-rst">↺ Reset</button>' +
+    '</div>';
+
+  var seq = 4;
+  var runnext = "G4";
+  var localQ = ["G1", "G2", "G3"];
+  var globalQ = ["G90"];
+  var p2Q = [];
+  var msg = "Trạng thái đầu: G4 nằm ở ô nóng runnext, khay riêng P1 có 3 phiếu, Bảng Global có G90.";
+
+  function draw() {
+    var locText = localQ.length ? localQ.join(", ") : "(Trống)";
+    var glbText = globalQ.length ? globalQ.join(", ") : "(Trống)";
+    var p2Text = p2Q.length ? p2Q.join(", ") : "(Đang rảnh rỗi)";
+
+    layer.innerHTML =
+      '<text class="svg-h" x="25" y="30">' + msg + '</text>' +
+
+      '<rect class="b-hot" x="25" y="54" width="250" height="86" rx="7"/>' +
+      '<text class="svg-h" x="150" y="86" text-anchor="middle">Ô nóng runnext (P1)</text>' +
+      '<text class="svg-m" x="150" y="116" text-anchor="middle">' + (runnext || "(Trống)") + '</text>' +
+
+      '<rect class="b-card" x="305" y="54" width="310" height="86" rx="7"/>' +
+      '<text class="svg-h" x="460" y="86" text-anchor="middle">Khay riêng Local Queue (P1)</text>' +
+      '<text class="svg-m" x="460" y="116" text-anchor="middle">' + locText + '</text>' +
+
+      '<rect class="b-card" x="645" y="54" width="230" height="86" rx="7"/>' +
+      '<text class="svg-h" x="760" y="86" text-anchor="middle">Bảng Global (Mutex)</text>' +
+      '<text class="svg-m" x="760" y="116" text-anchor="middle">' + glbText + '</text>' +
+
+      '<rect class="b-ok" x="25" y="164" width="850" height="78" rx="7"/>' +
+      '<text class="svg-h" x="450" y="196" text-anchor="middle">Khay của Quầy P2 bên cạnh (Sau khi Work Stealing)</text>' +
+      '<text class="svg-m" x="450" y="224" text-anchor="middle">' + p2Text + '</text>';
+  }
+
+  document.getElementById("btn-spawn").addEventListener("click", function () {
+    seq++;
+    var g = "G" + seq;
+    if (runnext) {
+      localQ.push(runnext);
+      msg = "Tạo " + g + ": " + g + " chiếm ô runnext, đẩy " + runnext + " xuống cuối Khay riêng P1!";
+    } else {
+      msg = "Tạo " + g + ": Đặt thẳng vào ô nóng runnext của P1!";
+    }
+    runnext = g;
+    draw();
+  });
+
+  document.getElementById("btn-cook").addEventListener("click", function () {
+    if (runnext) {
+      var done = runnext;
+      runnext = null;
+      msg = "Đầu bếp P1 nấu ngay " + done + " từ ô nóng runnext (ưu tiên số 1)!";
+    } else if (localQ.length) {
+      var d2 = localQ.shift();
+      msg = "runnext trống → Đầu bếp P1 lấy " + d2 + " ở đầu Khay riêng ra nấu.";
+    } else if (globalQ.length) {
+      var d3 = globalQ.shift();
+      msg = "Khay riêng trống → Đầu bếp P1 mở khóa Bảng Global lấy " + d3 + " về nấu.";
+    } else {
+      msg = "Tất cả hàng đợi của P1 đều trống!";
+    }
+    draw();
+  });
+
+  document.getElementById("btn-tick61").addEventListener("click", function () {
+    if (globalQ.length) {
+      var g = globalQ.shift();
+      msg = "Nhịp thứ 61! Bỏ qua runnext, đầu bếp ra Bảng Global cứu " + g + " khỏi bị bỏ đói!";
+    } else {
+      msg = "Nhịp thứ 61: Ngó ra Bảng Global nhưng Bảng Global đang trống.";
+    }
+    draw();
+  });
+
+  document.getElementById("btn-steal").addEventListener("click", function () {
+    if (localQ.length >= 2) {
+      var half = Math.ceil(localQ.length / 2);
+      var stolen = localQ.splice(localQ.length - half, half);
+      p2Q = p2Q.concat(stolen);
+      msg = "Work Stealing: Quầy P2 bốc một nửa khay của P1 (" + stolen.join(", ") + ") đem sang nấu phụ!";
+    } else if (runnext) {
+      p2Q.push(runnext);
+      msg = "Khay P1 ít quá, P2 lấy nốt " + runnext + " từ ô runnext của P1!";
+      runnext = null;
+    } else {
+      msg = "Quầy P1 cũng cạn đơn rồi, không còn gì để chia cho P2!";
+    }
+    draw();
+  });
+
+  document.getElementById("btn-rst").addEventListener("click", function () {
+    seq = 4;
+    runnext = "G4";
+    localQ = ["G1", "G2", "G3"];
+    globalQ = ["G90"];
+    p2Q = [];
+    msg = "Đã đặt lại trạng thái ban đầu.";
+    draw();
+  });
+
+  draw();
+})();
+</script>
+</body>
+</html>

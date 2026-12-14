@@ -1,0 +1,977 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Học DNS System Design Qua Hình Ảnh Động &amp; Câu Chuyện Quán Trà Sữa (T1–T5)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .vkey-box {
+    background: var(--surface);
+    border: 1.5px solid var(--border-bright);
+    border-radius: var(--r-2);
+    padding: var(--s-4);
+    margin: var(--s-4) 0;
+  }
+  .vkey-box p {
+    margin: var(--s-2) 0 0 0;
+    max-width: 72ch;
+  }
+  .live-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-4);
+    align-items: center;
+    padding: var(--s-3) var(--s-4);
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    margin-bottom: var(--s-3);
+  }
+  .live-controls label {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-1);
+    font: 500 var(--t-small) var(--font-mono);
+    color: var(--text-dim);
+    min-width: 200px;
+    flex: 1;
+  }
+  .live-controls label span.val-readout {
+    color: var(--text);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .live-controls input[type="range"] {
+    width: 100%;
+    accent-color: var(--accent);
+  }
+  .mode-btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-2);
+  }
+  .mode-btns button {
+    font: 600 var(--t-small) var(--font-mono);
+    padding: var(--s-2) var(--s-3);
+    border-radius: var(--r-1);
+    border: 1px solid var(--border-bright);
+    background: var(--bg);
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+  .mode-btns button[aria-pressed="true"] {
+    background: var(--accent-dim);
+    color: var(--text);
+    border-color: var(--accent);
+  }
+  .svg-title { fill: var(--text); font: 600 15px var(--font-body); }
+  .svg-sub { fill: var(--text-dim); font: 500 14px var(--font-mono); }
+  .svg-mono { fill: var(--text); font: 600 14px var(--font-mono); font-variant-numeric: tabular-nums; }
+  .slot-ok rect {
+    fill: color-mix(in srgb, var(--ok) 18%, var(--surface));
+    stroke: var(--ok);
+    stroke-width: 2;
+  }
+  .slot-warn rect {
+    fill: color-mix(in srgb, var(--warn) 20%, var(--surface));
+    stroke: var(--warn);
+    stroke-width: 2;
+  }
+  .slot-risk rect {
+    fill: color-mix(in srgb, var(--risk) 22%, var(--surface));
+    stroke: var(--risk);
+    stroke-width: 2;
+  }
+  .slot-ok text, .slot-warn text, .slot-risk text {
+    fill: var(--text);
+    font: 600 14px var(--font-mono);
+    text-anchor: middle;
+  }
+  .bar-bg { fill: var(--surface); stroke: var(--border-bright); stroke-width: 1; }
+  .bar-dns-det { fill: var(--warn); }
+  .bar-dns-ttl { fill: var(--risk); }
+  .bar-dns-cli { fill: var(--info); }
+  .bar-bgp { fill: var(--ok); }
+  .pod-bar-hot { fill: var(--risk); }
+  .pod-bar-even { fill: var(--ok); }
+  .pod-bar-warn { fill: var(--warn); }
+  @media print { .live-controls { display: none; } }
+</style>
+</head>
+<body>
+<nav class="ve-toc" data-layout="side" aria-label="Lộ trình học từ con số 0 đến T5">
+  <div>
+    <a href="#overview">0 · Chuyện Quán Trà Sữa</a>
+    <a href="#t1">T1 · Cháy bếp: DNS vs Anycast</a>
+    <a href="#t2">T2 · Trụ sở gốc: CNAME vs ALIAS</a>
+    <a href="#t3">T3 · Giấu kho: Split-Horizon</a>
+    <a href="#t4">T4 · Ống đơn Go &amp; Máy K8s</a>
+    <a href="#t5">T5 · Bưu thiếp UDP vs DoH</a>
+  </div>
+  <span class="pos"></span>
+</nav>
+<main>
+  <header id="overview">
+    <p class="eyebrow">System Design Dành Cho Người Học Visual Key · Lộ Trình Từ Con Số 0</p>
+    <h1>Hiểu trọn 5 bài toán <span class="num">DNS</span> qua một câu chuyện duy nhất: đặt hàng tại chuỗi <span class="num">trasuangon.vn</span></h1>
+    <p class="lead">Không cần thuộc lòng từ vựng hàn lâm. Mỗi khi gặp từ có gạch chân chấm bi như <a class="ve-term" href="concepts/dns-ip-ttl.html" data-term="dns">DNS</a>, <a class="ve-term" href="concepts/isp-stub-firewall.html#sec-isp" data-term="isp">ISP</a> hay <a class="ve-term" href="concepts/bgp-anycast.html#sec-anycast" data-term="anycast">BGP Anycast</a>, bạn chỉ cần <b>rê chuột vào</b> để xem bong bóng giải nghĩa đời thường, hoặc <b>bấm vào</b> để mở trang minh họa riêng cho từ đó!</p>
+    <p class="meta">Tự động lưu vị trí đọc khi chuyển sang trang phụ · Bấm Play trên từng hình để xem luồng chạy</p>
+  </header>
+
+  <div class="story-banner">
+    <span class="chip info">Chương 0 · Nền tảng 30 giây trước khi vào T1 – T5</span>
+    <p>Khi bạn mở điện thoại gõ <b>trasuangon.vn</b> để đặt trà sữa, anh shipper mạng không hiểu chữ <i>"trasuangon.vn"</i> nằm ở đâu — anh ấy cần <b>Số nhà chính xác</b> (gọi là <a class="ve-term" href="concepts/dns-ip-ttl.html#sec-ip" data-term="ip">Địa chỉ IP</a>, ví dụ <code>198.51.100.10</code>). Vì thế:<br>
+    1. Máy bạn nhờ cậu trợ lý <a class="ve-term" href="concepts/isp-stub-firewall.html#sec-stub" data-term="stub">Stub Resolver</a> gọi qua tổng đài nhà mạng <a class="ve-term" href="concepts/isp-stub-firewall.html#sec-isp" data-term="isp">ISP</a> để tra cuốn sổ gốc <a class="ve-term" href="concepts/zone-apex-records.html#sec-auth" data-term="auth-ns">Authoritative DNS</a> của chủ quán.<br>
+    2. Lấy được số nhà <code>.10</code>, máy bạn ghi vào giấy nhớ có hạn dùng 60 giây (<a class="ve-term" href="concepts/dns-ip-ttl.html#sec-ttl" data-term="ttl">TTL</a>).<br>
+    3. <b>Quy luật quan trọng nhất:</b> Có số nhà rồi, shipper phóng thẳng trên mặt đường tới quán trà sữa — <b>không đi ngang qua tổng đài danh bạ DNS nữa!</b> Cả 5 bài toán hóc búa T1–T5 đều sinh ra từ sự tách rời giữa <i>"Tầng Hỏi Danh Bạ"</i> và <i>"Tầng Chạy Xe Giao Hàng"</i> này.</p>
+  </div>
+
+  <figure id="fig-foundation">
+    <div class="frame">
+      <svg class="ve-svg" viewBox="0 0 920 280" role="img" aria-label="Sự tách biệt giữa Tầng Hỏi Danh Bạ DNS ở trên và Tầng Giao Hàng Trực Tiếp ở dưới">
+        <path class="ve-e" d="M270 78H580"/>
+        <text class="ve-el" x="425" y="62">1. Lâu lâu mới hỏi số nhà (DNS)</text>
+
+        <path class="ve-e is-async" d="M720 120V164"/>
+
+        <path class="ve-e is-hot" d="M270 206H580"/>
+        <text class="ve-el" x="425" y="190">2. Có IP: Shipper chạy thẳng!</text>
+
+        <path data-flow="data" data-every="520" d="M150 206H720"/>
+        <path data-flow="dns" data-every="3400" d="M150 78H720"/>
+        <g class="ve-dots" aria-hidden="true"></g>
+
+        <g class="ve-n is-key">
+          <rect class="sh" x="30" y="36" width="240" height="84" rx="6"/>
+          <text x="150" y="70">Điện thoại khi tra cứu</text>
+          <text class="sub" x="150" y="96">Ghi giấy nhớ TTL 60s</text>
+        </g>
+
+        <g class="ve-n">
+          <rect class="sh" x="580" y="36" width="295" height="84" rx="6"/>
+          <text x="727" y="70">Tổng đài Danh bạ DNS</text>
+          <text class="sub" x="727" y="96">Nhà mạng ISP &amp; Sổ gốc chủ quán</text>
+        </g>
+
+        <g class="ve-n is-key">
+          <rect class="sh" x="30" y="164" width="240" height="84" rx="6"/>
+          <text x="150" y="198">Đoàn xe Shipper</text>
+          <text class="sub" x="150" y="224">Ống kết nối TCP / BGP</text>
+        </g>
+
+        <g class="ve-n">
+          <rect class="sh" x="580" y="164" width="295" height="84" rx="6"/>
+          <text x="727" y="198">Quán Trà Sữa (Server)</text>
+          <text class="sub" x="727" y="224">Số nhà IP: 198.51.100.10</text>
+        </g>
+      </svg>
+    </div>
+    <figcaption><span class="fig-n"></span>Nhìn tốc độ hạt sáng chạy: tầng dưới (giao hàng trực tiếp tới IP) chạy dày đặc liên tục, còn tầng trên (hỏi danh bạ DNS) rất thưa thớt vì đã có giấy nhớ tạm.</figcaption>
+  </figure>
+
+  <h3>Kho 7 trang phụ giải thích gốc rễ cho người mới (Bấm vào thẻ bất kỳ để học kỹ)</h3>
+  <div class="concept-grid">
+    <a class="concept-card" href="concepts/dns-ip-ttl.html?back=..%2Findex.html%23overview">
+      <div class="concept-card-tag">Trang phụ 1</div>
+      <div class="concept-card-title">DNS, Số nhà IP &amp; Giấy nhớ TTL</div>
+      <p class="concept-card-desc">Có đồng hồ đếm ngược TTL trực tiếp để tự tay thử cảm giác gọi nhầm quán cũ.</p>
+    </a>
+    <a class="concept-card" href="concepts/isp-stub-firewall.html?back=..%2Findex.html%23overview">
+      <div class="concept-card-tag">Trang phụ 2</div>
+      <div class="concept-card-title">Stub, Nhà mạng ISP &amp; Firewall</div>
+      <p class="concept-card-desc">Ba người gác cổng đứng giữa laptop của bạn và Internet là ai?</p>
+    </a>
+    <a class="concept-card" href="concepts/bgp-anycast.html?back=..%2Findex.html%23overview">
+      <div class="concept-card-tag">Trang phụ 3</div>
+      <div class="concept-card-title">BGP &amp; Cloudflare Anycast Edge</div>
+      <p class="concept-card-desc">Tại sao 300 cửa hàng đeo chung 1 số điện thoại 114 lại không bao giờ sợ sập?</p>
+    </a>
+    <a class="concept-card" href="concepts/zone-apex-records.html?back=..%2Findex.html%23overview">
+      <div class="concept-card-tag">Trang phụ 4</div>
+      <div class="concept-card-title">Zone Apex (@) &amp; Sổ hộ khẩu CNAME</div>
+      <p class="concept-card-desc">Mở cuốn sổ gốc xem A, CNAME, MX, SOA khác nhau thế nào.</p>
+    </a>
+    <a class="concept-card" href="concepts/split-horizon-vpc.html?back=..%2Findex.html%23overview">
+      <div class="concept-card-tag">Trang phụ 5</div>
+      <div class="concept-card-title">Khu bếp VPC &amp; Split-Horizon DNS</div>
+      <p class="concept-card-desc">Cách giấu số phòng két sắt nội bộ mà không làm nhân viên bật VPN bị rối.</p>
+    </a>
+    <a class="concept-card" href="concepts/tcp-pool-k8s-pod.html?back=..%2Findex.html%23overview">
+      <div class="concept-card-tag">Trang phụ 6</div>
+      <div class="concept-card-title">Ống đơn TCP Pool, Go &amp; K8s Pod</div>
+      <p class="concept-card-desc">Vì sao bật thêm máy pha chế mới mà đơn vẫn dồn 100% vào máy cũ?</p>
+    </a>
+    <a class="concept-card" href="concepts/udp53-doh-dot-dnssec.html?back=..%2Findex.html%23overview">
+      <div class="concept-card-tag">Trang phụ 7</div>
+      <div class="concept-card-title">UDP/53, Cổng DoH/DoT &amp; DNSSEC</div>
+      <p class="concept-card-desc">Máy soi X-quang: Kẻ trộm Wi-Fi và Bảo vệ công ty nhìn thấy gì trên dây mạng?</p>
+    </a>
+  </div>
+
+  <section id="t1">
+    <div class="sec-head">
+      <p class="ve-label caps">Câu hỏi T1</p>
+      <h2>Tại sao đặt hạn giấy nhớ DNS ngắn (TTL = 60 giây) vẫn làm khách gặp lỗi suốt 3–5 phút khi sập vùng, còn BGP Anycast chuyển hướng tức thì?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip info">Tình huống tại Quán Trà Sữa</span>
+      <p>Chi nhánh Quận 1 (<code>Số 10</code>) bất ngờ bị cháy bếp! Ông chủ vội vàng sửa cuốn sổ gốc <a class="ve-term" href="concepts/zone-apex-records.html#sec-auth" data-term="auth-ns">Authoritative DNS</a> đổi sang Chi nhánh Quận 3 (<code>Số 20</code>). Ông chủ đinh ninh rằng: <i>"Mình đã ghi hạn giấy nhớ <a class="ve-term" href="concepts/dns-ip-ttl.html#sec-ttl" data-term="ttl">TTL</a> chỉ có 60 giây thôi, chậm nhất 1 phút là khách sang Quận 3 hết!"</i>.<br>
+      <b>Thực tế phũ phàng:</b> Mất trước <b>30 giây</b> máy đo mới khẳng định bếp Quận 1 cháy thật; sau đó tổng đài nhà mạng <a class="ve-term" href="concepts/isp-stub-firewall.html#sec-isp" data-term="isp">ISP</a> vì lười gọi lại nên tự ý giữ số cũ suốt <b>180–300 giây</b>; cộng thêm tờ giấy nhớ của <a class="ve-term" href="concepts/isp-stub-firewall.html#sec-stub" data-term="stub">Stub Resolver</a> trong điện thoại khách! Ngược lại, Cloudflare dùng <a class="ve-term" href="concepts/bgp-anycast.html#sec-anycast" data-term="anycast">BGP Anycast</a>: cả chi nhánh Sài Gòn lẫn Tokyo đeo chung <b>một biển số <code>104.16.0.1</code></b> — bếp Sài Gòn vừa tắt thở, cảnh sát giao thông ở ngã tư mạng (<a class="ve-term" href="concepts/bgp-anycast.html#sec-bgp" data-term="bgp">BGP</a>) lập tức gạt rào bẻ làn xe sang Tokyo trong <b>dưới 2 giây</b>!</p>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip warn">Chìa khóa thị giác T1</span>
+      <p><b>DNS Failover là sửa số trong danh bạ (thụ động chờ mọi người tự quên số cũ)</b>, còn <b>BGP Anycast là giữ nguyên biển số nhưng cảnh sát giao thông chủ động bẻ làn ngay tại ngã tư đường cái</b>.</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-t1-race">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 460" role="img" aria-label="Cuộc đua song song khi chi nhánh chính bị sập: DNS TTL 60s bị kẹt ở nhà mạng ISP trong khi BGP Anycast tự bẻ làn ngay tại Router">
+          <rect class="ve-bnd" x="20" y="16" width="900" height="205" rx="6"/>
+          <text class="ve-bnd-t" x="36" y="40">CÁCH 1 · ĐỔI SỐ TRONG DANH BẠ DNS (TTL = 60 GIÂY)</text>
+
+          <rect class="ve-bnd" x="20" y="242" width="900" height="202" rx="6"/>
+          <text class="ve-bnd-t" x="36" y="266">CÁCH 2 · CLOUDFLARE BGP ANYCAST (DÙNG CHUNG SỐ 104.16.0.1)</text>
+
+          <path class="ve-e" data-s="0 1 2 3 4" d="M265 98H335"/>
+          <path class="ve-e" data-s="0 1 2 3 4" d="M595 98H665"/>
+          <path class="ve-e is-hot" data-s="5" d="M265 128V175H665"/>
+
+          <path class="ve-e" data-s="0 1 2 3 4 5" d="M265 348H355"/>
+          <path class="ve-e" data-s="0 1" d="M595 330L665 312"/>
+          <path class="ve-e is-hot" data-s="2 3 4 5" d="M595 366L665 392"/>
+
+          <circle class="ve-tok" data-s="1" r="6" style="offset-path: path('M265 98H665'); --dur: 1100ms"/>
+          <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M265 98H665'); --dur: 1100ms"/>
+          <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M265 98H665'); --dur: 1100ms"/>
+          <circle class="ve-tok" data-s="4" r="6" style="offset-path: path('M265 98H665'); --dur: 1100ms"/>
+          <circle class="ve-tok" data-s="5" r="6" style="offset-path: path('M265 128V175H665'); --dur: 1200ms"/>
+
+          <circle class="ve-tok" data-s="1" r="6" style="offset-path: path('M265 348H595L665 312'); --dur: 1050ms"/>
+          <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M265 348H595L665 392'); --dur: 1050ms"/>
+          <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M265 348H595L665 392'); --dur: 1050ms"/>
+          <circle class="ve-tok" data-s="4" r="6" style="offset-path: path('M265 348H595L665 392'); --dur: 1050ms"/>
+          <circle class="ve-tok" data-s="5" r="6" style="offset-path: path('M265 348H595L665 392'); --dur: 1050ms"/>
+
+          <g class="ve-n" data-s="0 1 2 4 5">
+            <rect class="sh" x="40" y="60" width="225" height="84" rx="6"/>
+            <text x="152" y="94">Điện thoại Khách</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="152" y="120">Nhớ: Quận 1 (.10)</text>
+              <text class="sub" data-s="2" x="152" y="120">Vẫn gọi Quận 1 (.10)!</text>
+              <text class="sub" data-s="5" x="152" y="120">Mới đổi sang Quận 3</text>
+            </g>
+          </g>
+
+          <g class="ve-n" data-s="0 1 3 4">
+            <rect class="sh" x="335" y="60" width="260" height="84" rx="6"/>
+            <text x="465" y="94">Nhà mạng ISP &amp; Sổ DNS</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="465" y="120">Đang chỉ: Quận 1 (.10)</text>
+              <text class="sub" data-s="2" x="465" y="120">Đang đo lỗi mất 30s...</text>
+              <text class="sub" data-s="3" x="465" y="120">Sổ đổi .20, khách chưa biết!</text>
+              <text class="sub" data-s="4" x="465" y="120">ISP lì lợm giữ số cũ 180s!</text>
+            </g>
+          </g>
+
+          <g class="ve-n" data-s="0 1">
+            <rect class="sh" x="665" y="56" width="235" height="68" rx="6"/>
+            <text x="782" y="84">Quận 1 (IP .10)</text>
+            <text class="sub" x="782" y="108">Đang bán bình thường</text>
+          </g>
+          <g class="ve-at slot-risk" data-s="2 3 4 5">
+            <rect x="665" y="56" width="235" height="68" rx="6"/>
+            <text x="782" y="84">✕ QUẬN 1 CHÁY (.10)</text>
+            <text x="782" y="108">Khách đâm vào bị lỗi!</text>
+          </g>
+
+          <g class="ve-n" data-s="0 5">
+            <rect class="sh" x="665" y="140" width="235" height="68" rx="6"/>
+            <text x="782" y="168">Quận 3 Dự phòng (.20)</text>
+            <text class="sub" x="782" y="192">Mãi phút thứ 3 mới có khách</text>
+          </g>
+
+          <g class="ve-n" data-s="0 1 2">
+            <rect class="sh" x="40" y="306" width="225" height="84" rx="6"/>
+            <text x="152" y="340">Điện thoại Khách</text>
+            <text class="sub" x="152" y="366">Luôn gọi số: 104.16.0.1</text>
+          </g>
+
+          <g class="ve-n is-key" data-s="0 2">
+            <rect class="sh" x="355" y="306" width="240" height="84" rx="6"/>
+            <text x="475" y="340">Cảnh sát Router BGP</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="475" y="366">Chỉ vào trạm Sài Gòn</text>
+              <text class="sub" data-s="2" x="475" y="366">Bẻ làn sang Tokyo &lt;2s!</text>
+            </g>
+          </g>
+
+          <g class="ve-n" data-s="0 1">
+            <rect class="sh" x="665" y="276" width="235" height="68" rx="6"/>
+            <text x="782" y="304">Trạm Sài Gòn (.0.1)</text>
+            <text class="sub" x="782" y="328">Đang mở cửa</text>
+          </g>
+          <g class="ve-at slot-risk" data-s="2 3 4 5">
+            <rect x="665" y="276" width="235" height="68" rx="6"/>
+            <text x="782" y="304">✕ Rút biển báo BGP</text>
+            <text x="782" y="328">Xe ngừng đi vào đây ngay</text>
+          </g>
+
+          <g class="ve-n" data-s="0 2 3 4 5">
+            <rect class="sh" x="665" y="362" width="235" height="68" rx="6"/>
+            <text x="782" y="390">Trạm Tokyo (.0.1)</text>
+            <text class="sub" x="782" y="414">Đón toàn bộ xe tức thì!</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/5">Trước khi cháy (t = −5s): Cả hai cách đều chạy tốt. Máy khách và nhà mạng ISP đang cầm tờ giấy nhớ ghi Quận 1 (.10).</li>
+          <li data-n="2/5">Giây thứ 0 — Cháy bếp!: Ở khung dưới, Trạm Sài Gòn rút tín hiệu BGP nên Cảnh sát Router bẻ làn xe 104.16.0.1 sang Tokyo trong 2 giây. Ở khung trên, hệ thống kiểm tra sức khỏe của DNS phải thử đi thử lại 3 lần (mất 30 giây) mới dám kết luận Quận 1 chết!</li>
+          <li data-n="3/5">Giây thứ 30 — Sửa sổ nhưng không ai biết: Sổ gốc DNS đã đổi sang Quận 3 (.20), nhưng DNS không có loa thông báo — ai còn giấy nhớ cũ trong tay cứ thế chạy tiếp vào bếp cháy!</li>
+          <li data-n="4/5">Giây thứ 60 đến 180 — Bẫy nhà mạng ISP: Dù hạn giấy gốc là 60s, nhiều nhà mạng ISP tự động giữ cache tới 180–300s, cộng thêm ống kết nối cũ trên trình duyệt chưa đóng nên khách vẫn gặp lỗi liên tục.</li>
+          <li data-n="5/5">Phút thứ 3 trở đi: Mãi tới khi mọi lớp giấy nhớ hết sạch hạn, luồng DNS mới sang được Quận 3. Kết luận: TTL ngắn chỉ giảm nhẹ thiệt hại, không bao giờ thay thế được BGP Anycast để đạt 0-downtime!</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước T1">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Bấm Play để so sánh: ở Bước 2 hạt sáng khung dưới đã rẽ xuống Trạm Tokyo an toàn, trong khi hạt sáng khung trên vẫn lao vào đám cháy suốt tới Bước 4.</figcaption>
+    </figure>
+
+    <h3>Tự tay kéo thử: Giảm TTL trên sổ gốc xuống 5 giây có cứu được khách không?</h3>
+    <figure id="fig-t1-live">
+      <div id="t1-controls-mount"></div>
+      <div class="frame">
+        <svg id="t1-live-svg" class="ve-svg" viewBox="0 0 920 190" role="img" aria-label="Biểu đồ thanh ngang động tính tổng thời gian khách gặp lỗi của DNS Failover so với BGP Anycast">
+          <text class="svg-title" x="20" y="34">Tổng thời gian khách bị lỗi khi dùng DNS Failover</text>
+          <text id="t1-dns-total-lbl" class="svg-mono" x="900" y="34" text-anchor="end">210 giây</text>
+          <rect class="bar-bg" x="20" y="48" width="880" height="34" rx="5"/>
+          <rect id="t1-bar-det" class="bar-dns-det" x="20" y="48" width="75" height="34" rx="3"/>
+          <rect id="t1-bar-ttl" class="bar-dns-ttl" x="95" y="48" width="300" height="34"/>
+          <rect id="t1-bar-cli" class="bar-dns-cli" x="395" y="48" width="150" height="34" rx="3"/>
+
+          <text id="t1-seg-lbl" class="svg-sub" x="20" y="104">Vàng: Đo lỗi 30s · Đỏ: Nhà mạng giữ 120s · Xanh: Điện thoại nhớ 60s</text>
+
+          <text class="svg-title" x="20" y="140">Cloudflare BGP Anycast (Bẻ làn ở tầng mạng)</text>
+          <text class="svg-mono" x="900" y="140" text-anchor="end">~2 giây (Không phụ thuộc TTL)</text>
+          <rect class="bar-bg" x="20" y="152" width="880" height="24" rx="5"/>
+          <rect class="bar-bgp" x="20" y="152" width="14" height="24" rx="3"/>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Mô hình minh họa (illustrative): Hãy kéo thanh số 2 (TTL của bạn) xuống 5s trong khi thanh số 3 (Nhà mạng ISP ép nhớ) đang ở 120s — thanh màu đỏ gần như không hề ngắn lại!</figcaption>
+    </figure>
+  </section>
+
+  <section id="t2">
+    <div class="sec-head">
+      <p class="ve-label caps">Câu hỏi T2</p>
+      <h2>Tại sao tên miền gốc (trasuangon.vn) không dùng được CNAME để trỏ vào Load Balancer/CDN, và ALIAS / CNAME Flattening đánh đổi điều gì?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip warn">Tình huống tại Trụ sở chính</span>
+      <p>Ông chủ thuê một Quầy Điều Phối Tự Động trên mây (Managed Load Balancer / CDN có tên là <code>quay-aws.elb.com</code>). Vì quầy này đổi số nhà IP liên tục, AWS dặn: <i>"Đừng ghi số nhà cố định, hãy dùng bản ghi <a class="ve-term" href="concepts/zone-apex-records.html#sec-why-ban" data-term="cname">CNAME</a> trỏ sang tên chữ <code>quay-aws.elb.com</code>!"</i>.<br>
+      Nhưng <code>CNAME</code> trong DNS được lập trình như <b>dấu bằng tuyệt đối (<code>Tên A = Tên B</code> cho mọi loại giấy tờ)</b>: hễ tổng đài nhà mạng lưu vào bộ nhớ Cache câu <code>trasuangon.vn = quay-aws.elb.com</code> (ngay sau khi có 1 khách vào xem Web), thì phút sau có ai hỏi Hòm thư Email công ty (<code>MX</code>) hay Giấy chủ quyền (<a class="ve-term" href="concepts/zone-apex-records.html#sec-records" data-term="soa-ns-mx">SOA, NS</a>), nhà mạng sẽ <b>chặn ngay ở Cache, không thèm đọc dòng <code>MX</code> trong sổ của bạn nữa mà đá thẳng bưu tá sang máy chủ Web của AWS</b> → Email công ty rớt sạch! Chính vì tai nạn "Cache làm mù mọi dòng bên dưới" này mà luật DNS quốc tế (<code>RFC 1034</code>) cấm tiệt việc đặt <code>CNAME</code> ở tên gốc <a class="ve-term" href="concepts/zone-apex-records.html#sec-apex" data-term="zone-apex">Zone Apex</a> (nơi bắt buộc phải có sẵn <code>SOA</code>, <code>NS</code> và <code>MX</code>).</p>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip warn">Chìa khóa thị giác T2</span>
+      <p><b>Dán CNAME ở tên gốc <code>trasuangon.vn</code> chẳng khác nào dặn bưu điện: "Mọi thư từ hợp đồng Email gửi cho công ty tôi cứ ném hết sang quầy bán trà sữa AWS!"</b>. Còn <a class="ve-term" href="concepts/zone-apex-records.html#sec-flat" data-term="alias-flattening">ALIAS / CNAME Flattening</a> là thuê một cô thư ký ngồi ở trụ sở gốc: khách hỏi địa chỉ quán thì cô ấy ngầm gọi hỏi số nhà hôm nay của AWS rồi viết con số nhà thật (bản ghi A) đưa cho khách, còn thư Email vẫn bỏ đúng vào hòm thư công ty!</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-t2-apex">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 360" role="img" aria-label="Tại sao CNAME làm hỏng hòm thư Email MX ở Zone Apex và cách cô thư ký ALIAS/Flattening dịch ngầm sang bản ghi A">
+          <path class="ve-e" data-s="0 1" d="M260 88H355"/>
+          <path class="ve-e is-hot" data-s="2" d="M260 205H355"/>
+          <path class="ve-e is-hot" data-s="2" d="M645 205H705"/>
+          <path class="ve-e" data-s="3 4" d="M260 282H355"/>
+          <path class="ve-e is-async" data-s="3 4" d="M645 282H705"/>
+
+          <circle class="ve-tok" data-s="1" r="6" style="offset-path: path('M260 88H355'); --dur: 850ms"/>
+          <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M260 205H705'); --dur: 1350ms"/>
+          <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M645 282H705'); --dur: 800ms"/>
+          <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M355 282H260'); --dur: 800ms; --d: 600ms"/>
+
+          <g class="ve-n" data-s="0 1">
+            <rect class="sh" x="30" y="48" width="230" height="80" rx="6"/>
+            <text x="145" y="82">Khách gõ có www</text>
+            <text class="sub" x="145" y="108">www.trasuangon.vn</text>
+          </g>
+
+          <g class="ve-n" data-s="0 2">
+            <rect class="sh" x="30" y="162" width="230" height="80" rx="6"/>
+            <text x="145" y="196">Bưu tá gửi Email</text>
+            <text class="sub" x="145" y="222">Hỏi MX @trasuangon.vn</text>
+          </g>
+
+          <g class="ve-n" data-s="0 3 4">
+            <rect class="sh" x="30" y="256" width="230" height="80" rx="6"/>
+            <text x="145" y="290">Khách gõ tên gốc</text>
+            <text class="sub" x="145" y="316">Nhận về số A hợp lệ!</text>
+          </g>
+
+          <g class="ve-n" data-s="0 1">
+            <rect class="sh" x="355" y="48" width="290" height="80" rx="6"/>
+            <text x="500" y="82">Nhánh con: www</text>
+            <text class="sub" x="500" y="108">CNAME đứng một mình (Êm!)</text>
+          </g>
+
+          <g class="ve-n" data-s="0 2 3 4">
+            <rect class="sh" x="355" y="148" width="290" height="188" rx="6"/>
+            <text x="500" y="180">Trụ sở gốc: trasuangon.vn</text>
+            <text class="sub" x="500" y="204">Phải giữ: SOA · NS · Hòm thư MX</text>
+          </g>
+
+          <g class="ve-at slot-risk" data-s="2">
+            <rect x="375" y="224" width="250" height="52" rx="5"/>
+            <text x="500" y="247">✕ Dán CNAME ở đây</text>
+            <text x="500" y="266">Đè hỏng luôn Hòm thư MX!</text>
+          </g>
+
+          <g class="ve-at slot-ok" data-s="3 4">
+            <rect x="375" y="262" width="250" height="56" rx="5"/>
+            <text x="500" y="286">✓ Thư ký ALIAS / Flattening</text>
+            <text x="500" y="307">Trả số A 52.84.12.9 · Giữ MX!</text>
+          </g>
+
+          <g class="ve-n" data-s="0 2 3 4">
+            <rect class="sh" x="705" y="162" width="210" height="174" rx="6"/>
+            <text x="810" y="212">Quầy Tự Động CDN</text>
+            <text class="sub" x="810" y="238">quay-aws.elb.com</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="810" y="268">Đổi IP liên tục</text>
+              <text class="sub" data-s="2" x="810" y="268">✕ Không nhận Email!</text>
+              <text class="sub" data-s="3" x="810" y="268">Báo IP: 52.84.12.9</text>
+              <text class="sub" data-s="4" x="810" y="268">Coi chừng lệch vị trí!</text>
+            </g>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/4">Nhánh phụ www.trasuangon.vn: Không chứa giấy phép gốc SOA hay hòm thư Email MX nào, nên dán CNAME hoạt động 100% đúng chuẩn.</li>
+          <li data-n="2/4">Thảm họa nếu ép CNAME vào tên gốc trasuangon.vn: Khi đối tác gửi Email hợp đồng, CNAME lôi tuột cả bưu tá sang quầy bán trà sữa AWS — nơi không có máy chủ Email, làm công ty mất sạch thư từ!</li>
+          <li data-n="3/4">Sự tiện lợi của ALIAS / ANAME / CNAME Flattening: Máy chủ DNS đứng ra hỏi ngầm IP mới nhất của AWS ở phía sau lưng rồi ghi thành bản ghi A thuần túy đưa cho khách. Hòm thư MX vẫn an toàn tuyệt đối!</li>
+          <li data-n="4/4">Cái giá phải trả (Đánh đổi chuẩn mực lấy sự tiện lợi): (1) Khóa chặt vào tính năng riêng của hãng DNS; (2) Nếu bạn dùng DNS hãng A hỏi CDN hãng B mà không truyền thông tin vùng miền (ECS), CDN tưởng cô thư ký ở Mỹ mới là khách nên chỉ nhầm khách ở Việt Nam sang tận quầy bên Mỹ! Giải pháp cùng hệ sinh thái (Route53 ALIAS → AWS ALB) hoặc bản ghi chuẩn mới HTTPS (RFC 9460) sẽ tránh được lỗi này.</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước T2">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>ALIAS và CNAME Flattening giúp bạn hưởng sự tiện lợi của CNAME ở giao diện cài đặt nhưng vẫn tuân thủ đúng luật bản ghi A trên đường truyền mạng.</figcaption>
+    </figure>
+  </section>
+
+  <section id="t3">
+    <div class="sec-head">
+      <p class="ve-label caps">Câu hỏi T3</p>
+      <h2>Đặt tên cho các quầy Go nội bộ: Đăng lên Public DNS bị lộ sơ đồ két sắt, còn Split-Horizon trùng tên thì dễ gây loạn khi nhân viên bật VPN</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip info">Tình huống trong Khu bếp hậu cần</span>
+      <p>Đằng sau quầy bán trà sữa là khu bếp khóa thẻ từ (<a class="ve-term" href="concepts/split-horizon-vpc.html#sec-vpc" data-term="vpc">VPC</a>) gồm 20 quầy nhỏ viết bằng ngôn ngữ Go (<a class="ve-term" href="concepts/tcp-pool-k8s-pod.html#sec-go" data-term="go-microservice">Go Microservice</a>) như <i>Quầy Tính Tiền</i> (số phòng nội bộ <code>10.24.3.15</code>) và <i>Kho Công Thức</i>. Các kỹ sư muốn dùng tên dễ nhớ thay vì phải gõ dãy số <code>10.24.3.15</code>, nên đứng trước 3 lựa chọn:<br>
+      • <b>Cách lười (Public DNS):</b> Ghi luôn <code>tinhtien.trasuangon.vn → 10.24.3.15</code> lên danh bạ công cộng ngoài phố. Rất nhàn, nhưng kẻ xấu chỉ cần quét danh bạ là vẽ được sạch sơ đồ kho tiền của bạn!<br>
+      • <b>Cách hai mặt (<a class="ve-term" href="concepts/split-horizon-vpc.html#sec-split" data-term="split-horizon">Split-Horizon DNS</a>):</b> Làm 2 cuốn sổ cùng mang tên <code>trasuangon.vn</code> (1 cuốn ngoài phố giấu đi, 1 cuốn trong bếp hiện số phòng). Bảo mật hơn, nhưng cực kỳ nhức đầu khi vận hành!<br>
+      • <b>Cách hiện đại (<a class="ve-term" href="concepts/split-horizon-vpc.html#sec-magic" data-term="magicdns">Private MagicDNS</a> / Đuôi riêng):</b> Tách hẳn tên bộ đàm riêng cho khu bếp như <code>tinhtien.noibo.local</code> hoặc <code>tinhtien.tailnet.ts.net</code>.</p>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip info">Chìa khóa thị giác T3</span>
+      <p><b>Public DNS cho máy nội bộ là dán bản vẽ két sắt ra cột điện ngoài đường</b>; <b>Split-Horizon trùng tên là hai cuốn sổ giống hệt bìa nhưng ghi nội dung ngược nhau</b> (nhân viên bật VPN rất dễ vớ nhầm cuốn ngoài đường); còn <b>Đuôi nội bộ riêng / MagicDNS là phát bộ đàm tần số riêng cho nhà bếp</b>.</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-t3-split">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 365" role="img" aria-label="Ba chế độ đặt tên cho Go Microservices nội bộ: Public DNS lộ thông tin, Split-Horizon rò VPN và Private MagicDNS an toàn">
+          <rect class="ve-bnd" x="20" y="18" width="420" height="325" rx="6"/>
+          <text class="ve-bnd-t" x="36" y="42">NGOÀI PHỐ · INTERNET CÔNG CỘNG</text>
+
+          <rect class="ve-bnd" x="475" y="18" width="445" height="325" rx="6"/>
+          <text class="ve-bnd-t" x="491" y="42">KHU BẾP KHÓA THẺ TỪ · VPC / TAILSCALE</text>
+
+          <path class="ve-e is-hot" data-s="1" d="M205 118H235"/>
+          <path class="ve-e is-hot" data-s="2" d="M515 248H330V162"/>
+          <path class="ve-e" data-s="3" d="M697 204V162"/>
+
+          <circle class="ve-tok" data-s="1" r="6" style="offset-path: path('M122 118H330'); --dur: 900ms"/>
+          <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M580 248H330V162'); --dur: 1250ms"/>
+          <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M697 204V118'); --dur: 900ms"/>
+
+          <g class="ve-n" data-s="0 1">
+            <rect class="sh" x="40" y="74" width="165" height="88" rx="6"/>
+            <text x="122" y="108">Kẻ xấu ngoài phố</text>
+            <text class="sub" x="122" y="136">Dò quét danh bạ</text>
+          </g>
+
+          <g class="ve-n" data-s="0 1 2">
+            <rect class="sh" x="235" y="74" width="190" height="88" rx="6"/>
+            <text x="330" y="108">Sổ DNS Công cộng</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="330" y="136">trasuangon.vn</text>
+              <text class="sub" data-s="1" x="330" y="136">✕ Lộ IP 10.24.3.15</text>
+              <text class="sub" data-s="2" x="330" y="136">Báo: Không tồn tại!</text>
+            </g>
+          </g>
+
+          <g class="ve-at slot-risk" data-s="1">
+            <rect x="40" y="210" width="380" height="96" rx="6"/>
+            <text x="230" y="246">✕ Lộ sạch tên máy chủ &amp; dải số phòng</text>
+            <text x="230" y="276">Tạo bàn đạp cho tấn công giả mạo nội bộ</text>
+          </g>
+
+          <g class="ve-n" data-s="0 3">
+            <rect class="sh" x="515" y="74" width="365" height="88" rx="6"/>
+            <text x="697" y="108">Tổng đài riêng trong bếp</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="697" y="136">VPC DNS / Tailscale MagicDNS</text>
+              <text class="sub" data-s="3" x="697" y="136">✓ Đuôi riêng: tinhtien.ts.net</text>
+            </g>
+          </g>
+
+          <g class="ve-n is-key" data-s="0 2 3">
+            <rect class="sh" x="515" y="204" width="365" height="96" rx="6"/>
+            <text x="697" y="240">Quầy Go Đặt Đơn &amp; Laptop Kỹ sư</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="697" y="270">Cần gọi sang Quầy Tính Tiền (.15)</text>
+              <text class="sub" data-s="2" x="697" y="270">✕ Rò VPN hỏi nhầm sổ ngoài phố!</text>
+              <text class="sub" data-s="3" x="697" y="270">✓ Gọi đuôi riêng: Kín &amp; Không nhầm</text>
+            </g>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/3">Đánh đổi của Public DNS: Cực dễ cài đặt và dễ xin chứng chỉ bảo mật, nhưng phơi bày toàn bộ cấu trúc dịch vụ bên trong cho hacker nghiên cứu.</li>
+          <li data-n="2/3">Đánh đổi của Split-Horizon trùng tên: Che được mắt người ngoài nhưng tăng độ phức tạp vận hành gấp bội — phải cập nhật 2 sổ song song, dễ hỏng chữ ký DNSSEC, và hễ laptop kỹ sư bật trình duyệt có DoH hoặc VPN chia luồng là bị hỏi nhầm ra ngoài phố ngay!</li>
+          <li data-n="3/3">Điểm cân bằng vàng: Dùng Private Hosted Zone hoặc Tailscale MagicDNS với một đuôi tên miền tách biệt hoàn toàn (*.internal hoặc *.ts.net). Không rò rỉ ra ngoài phố và không bao giờ đụng độ với tên miền khách hàng đang dùng!</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước T3">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Tách riêng tên miền nội bộ giúp cả người mới lẫn kỹ sư trực hệ thống nhìn vào tên là biết ngay lưu lượng đó đi trong bếp hay đi ra ngoài phố.</figcaption>
+    </figure>
+  </section>
+
+  <section id="t4">
+    <div class="sec-head">
+      <p class="ve-label caps">Câu hỏi T4</p>
+      <h2>Tại sao Quầy Go giữ ống kết nối cố định (Connection Pool) làm các Máy Pha Chế K8s mới mở thêm nhận 0% đơn hàng dù TTL DNS đã hết hạn?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip risk">Tình huống giờ cao điểm tại Quán Trà Sữa</span>
+      <p>Trong bếp, <i>Quầy Nhận Đơn</i> viết bằng <a class="ve-term" href="concepts/tcp-pool-k8s-pod.html#sec-go" data-term="go-microservice">Go Microservice</a> phải chuyển hàng nghìn hóa đơn mỗi giây sang dàn <i>Máy Pha Chế</i> (<a class="ve-term" href="concepts/tcp-pool-k8s-pod.html#sec-pod" data-term="k8s-pod">Kubernetes Pod</a>). Vì mở một kết nối mới rất tốn công bắt tay chào hỏi, Go tự động lắp sẵn <b>một đường ống nhựa gắn chặt</b> (<a class="ve-term" href="concepts/tcp-pool-k8s-pod.html#sec-pool" data-term="tcp-pool">TCP Connection Pool</a>) vào <b>Máy Pha Chế số 1</b>.<br>
+      12 giờ trưa khách đặt nổ máy! Hệ thống K8s tự động bật thêm <b>Máy Pha Chế số 3 và số 4</b> rồi cập nhật ngay lên bảng danh bạ nội bộ (với <a class="ve-term" href="concepts/dns-ip-ttl.html#sec-ttl" data-term="ttl">TTL</a> siêu ngắn chỉ 5 giây). <b>Chuyện trớ trêu xảy ra:</b> Quầy Go chỉ nhìn bảng DNS đúng lúc mới lắp ống lần đầu! Vì ống cũ nối vào Máy 1 vẫn đang bơm đơn ào ào không nghỉ giây nào, Go cứ nhắm mắt bơm 100% đơn vào ống cũ làm Máy 1 bốc khói, còn Máy 3 và Máy 4 mới tinh đứng nhìn <b>0% đơn</b>!</p>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip risk">Chìa khóa thị giác T4</span>
+      <p><b>DNS chỉ được gọi khi lắp đường ống mới (<code>net.Dial</code>)</b>. Một khi ống nhựa Keep-Alive / HTTP2 đã hàn xong và dòng đơn không ngừng chảy, <b>bảng DNS có đổi 100 lần thì ống nhựa cũng không tự nhảy sang máy mới</b> — trừ khi bạn hẹn giờ tháo lắp lại ống êm ái!</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-t4-k8s">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 390" role="img" aria-label="Mô phỏng ống kết nối Go ghim chặt vào Pod cũ khi Kubernetes thêm Pod mới và cách xoay vòng ống bằng MaxConnectionAge">
+          <path class="ve-e is-async" data-s="1 4" d="M275 160V72H360"/>
+          <path class="ve-e is-hot" data-s="1 2" d="M305 198H640V100"/>
+          <path class="ve-e" data-s="4" d="M305 190H640V100"/>
+          <path class="ve-e" data-s="4" d="M305 202H640V184"/>
+          <path class="ve-e is-hot" data-s="4" d="M305 214H640V268"/>
+          <path class="ve-e is-hot" data-s="4" d="M305 226H640V348"/>
+
+          <circle class="ve-tok" data-s="1" r="6" style="offset-path: path('M305 198H640V100'); --dur: 900ms"/>
+          <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M305 198H640V100'); --dur: 800ms"/>
+          <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M305 198H640V100'); --dur: 800ms; --d: 240ms"/>
+          <circle class="ve-tok" data-s="4" r="6" style="offset-path: path('M305 190H640V100'); --dur: 950ms"/>
+          <circle class="ve-tok" data-s="4" r="6" style="offset-path: path('M305 202H640V184'); --dur: 950ms; --d: 150ms"/>
+          <circle class="ve-tok" data-s="4" r="6" style="offset-path: path('M305 214H640V268'); --dur: 950ms; --d: 300ms"/>
+          <circle class="ve-tok" data-s="4" r="6" style="offset-path: path('M305 226H640V348'); --dur: 950ms; --d: 450ms"/>
+
+          <g class="ve-n is-key" data-s="0 1 2 3 4">
+            <rect class="sh" x="30" y="160" width="275" height="106" rx="6"/>
+            <text x="167" y="198">Quầy Nhận Đơn (Go Client)</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="167" y="228">Giữ ống ấm trong Pool</text>
+              <text class="sub" data-s="2" x="167" y="228">Ống bận → Không hỏi DNS!</text>
+              <text class="sub" data-s="3" x="167" y="228">Đập ống mỗi đơn → Chậm!</text>
+              <text class="sub" data-s="4" x="167" y="228">✓ Xoay ống 2p + chia đều</text>
+            </g>
+          </g>
+
+          <g class="ve-n" data-s="0 1 2 4">
+            <rect class="sh" x="360" y="28" width="245" height="84" rx="6"/>
+            <text x="482" y="62">Bảng DNS trong K8s</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="482" y="88">TTL 5s: [Máy 1, Máy 2]</text>
+              <text class="sub" data-s="2" x="482" y="88">Đã ghi đủ [1, 2, 3, 4]</text>
+              <text class="sub" data-s="4" x="482" y="88">Cấp đủ 4 địa chỉ cho Go</text>
+            </g>
+          </g>
+
+          <g class="ve-n" data-s="0 1 2 4">
+            <rect class="sh" x="640" y="62" width="270" height="68" rx="6"/>
+            <text x="775" y="90">Máy Pha Chế 1 (Pod cũ)</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="775" y="114">Đang chạy ổn</text>
+              <text class="sub" data-s="2" x="775" y="114">✕ QUÁ TẢI 100% ĐƠN!</text>
+              <text class="sub" data-s="4" x="775" y="114">✓ Tải êm: 25% đơn</text>
+            </g>
+          </g>
+
+          <g class="ve-n" data-s="0 4">
+            <rect class="sh" x="640" y="146" width="270" height="68" rx="6"/>
+            <text x="775" y="174">Máy Pha Chế 2 (Pod cũ)</text>
+            <text class="sub" x="775" y="198">Nhận 25% khi bật chia đều</text>
+          </g>
+
+          <g class="ve-n" data-s="2 3 4">
+            <rect class="sh" x="640" y="230" width="270" height="68" rx="6"/>
+            <text x="775" y="258">Máy Pha Chế 3 (Mới bật)</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="2" x="775" y="282">Đứng chơi: 0% đơn!</text>
+              <text class="sub" data-s="4" x="775" y="282">✓ Tải êm: 25% đơn</text>
+            </g>
+          </g>
+
+          <g class="ve-n" data-s="2 3 4">
+            <rect class="sh" x="640" y="312" width="270" height="66" rx="6"/>
+            <text x="775" y="340">Máy Pha Chế 4 (Mới bật)</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="2" x="775" y="363">Đứng chơi: 0% đơn!</text>
+              <text class="sub" data-s="4" x="775" y="363">✓ Tải êm: 25% đơn</text>
+            </g>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/4">Lúc mới khởi động: Quầy Go hỏi DNS đúng 1 lần rồi giữ chặt ống kết nối vào Máy 1 (cơ chế mặc định để tiết kiệm thời gian bắt tay).</li>
+          <li data-n="2/4">Khi K8s bật thêm Máy 3, Máy 4 hoặc nâng cấp phiên bản (Rolling Deploy): Vì ống cũ không bao giờ nghỉ quá 90 giây nên không bị thu hồi — Máy 3 và Máy 4 nhận 0% đơn hàng!</li>
+          <li data-n="3/4">Sai lầm hay mắc khi sửa: Nhiều người tắt hẳn việc giữ ống (DisableKeepAlives) để ép hỏi lại DNS mỗi đơn. Kết quả là mỗi ly trà sữa bị chậm thêm 35 mili-giây mở cửa lại từ đầu và làm sập cạn cổng kết nối của máy chủ!</li>
+          <li data-n="4/4">Đáp án chuẩn kỹ sư trưởng: Giữ nguyên ống nhanh, nhưng cài hẹn giờ tuổi thọ ống (MaxConnectionAge = 2 phút gửi tín hiệu GOAWAY êm ái) kết hợp chế độ chia đều round_robin của gRPC (hoặc đi qua trạm điều phối Envoy/Linkerd).</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước T4">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Hẹn giờ làm mới ống kết nối định kỳ giúp hệ thống vừa giữ được tốc độ 1–2 mili-giây của ống ấm, vừa tự động nhận diện máy pha chế mới.</figcaption>
+    </figure>
+
+    <h3>Bấm thử 3 cách cấu hình Quầy Go khi quán mở rộng từ 2 máy lên 6 máy pha chế</h3>
+    <figure id="fig-t4-live">
+      <div id="t4-controls-mount"></div>
+      <div class="frame">
+        <svg id="t4-live-svg" class="ve-svg" viewBox="0 0 920 235" role="img" aria-label="Biểu đồ so sánh lượng đơn phân bổ vào các máy pha chế cũ và mới theo 3 cách cấu hình Go">
+          <g id="t4-bars-layer"></g>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Mô hình minh họa (illustrative): Bấm chuyển qua lại giữa nút 1, nút 2 và nút 3 để thấy rõ sự đánh đổi giữa Độ cân bằng tải và Tốc độ phản hồi.</figcaption>
+    </figure>
+  </section>
+
+  <section id="t5">
+    <div class="sec-head">
+      <p class="ve-label caps">Câu hỏi T5</p>
+      <h2>Bưu thiếp trần UDP/53 nhanh nhưng dễ bị nghe lén &amp; tráo số; còn xe bọc thép DoH + dấu sáp DNSSEC an toàn nhưng khiến bảo vệ công ty bị "mù"</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip ok">Tình huống gửi thư hỏi địa chỉ Ngân hàng</span>
+      <p>Khi nhân viên ngồi quán cà phê hoặc văn phòng gõ <code>nganhang.vn</code>, câu hỏi DNS truyền thống được gửi bằng <a class="ve-term" href="concepts/udp53-doh-dot-dnssec.html#sec-udp" data-term="udp53">UDP/53</a> — giống hệt <b>một tấm bưu thiếp không phong bì</b>: gửi mất đúng 10 mili-giây và bác bảo vệ cổng công ty (<a class="ve-term" href="concepts/isp-stub-firewall.html#sec-fw" data-term="firewall">Firewall</a>) dễ dàng kiểm tra để chặn nhân viên vào trang web có virus; nhưng kẻ xấu ngồi chung Wi-Fi đọc lén được sạch và dễ dàng ném tờ bưu thiếp giả vào để lừa bạn sang web ngân hàng giả mạo!<br>
+      Để tự vệ, ngành mạng tạo ra 2 món vũ khí khác hẳn nhau:<br>
+      1. <b>Khóa kín thùng xe (<a class="ve-term" href="concepts/udp53-doh-dot-dnssec.html#sec-dot" data-term="dot">DoT cổng 853</a> &amp; <a class="ve-term" href="concepts/udp53-doh-dot-dnssec.html#sec-doh" data-term="doh">DoH cổng 443</a>):</b> Không cho ai dọc đường Wi-Fi đọc trộm câu hỏi.<br>
+      2. <b>Đóng dấu sáp chính chủ (<a class="ve-term" href="concepts/udp53-doh-dot-dnssec.html#sec-dnssec" data-term="dnssec">DNSSEC</a>):</b> Chứng minh số nhà trên tờ giấy đúng là của ngân hàng thật phát hành, không bị ai ở tổng đài trên tráo đổi!</p>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip ok">Chìa khóa thị giác T5</span>
+      <p><b>DoH / DoT là "chiếc xe bọc thép"</b> (bảo vệ đoạn đường từ tay bạn tới bưu điện, nhưng tốn thêm chút thời gian mở khóa xe lúc đầu), còn <b>DNSSEC là "con dấu sáp chống giả trên tờ giấy"</b>. Rắc rối lớn nhất với các công ty là <b>DoH sơn xe giống hệt xe lướt web thông thường (cổng 443)</b>, làm bác bảo vệ cổng công ty bị mù theo, không bắt được phần mềm độc hại đang lén gọi ra ngoài!</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-t5-sec">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 370" role="img" aria-label="So sánh từng bước giữa bưu thiếp trần UDP/53, xe bọc thép làn riêng DoT 853, xe hóa trang DoH 443 và con dấu sáp DNSSEC">
+          <path class="ve-e" data-s="0 1" d="M250 100H625"/>
+          <path class="ve-e" data-s="2" d="M250 185H625"/>
+          <path class="ve-e is-hot" data-s="3 4" d="M250 275H625"/>
+
+          <circle class="ve-tok" data-s="1" r="6" style="offset-path: path('M250 100H625'); --dur: 750ms"/>
+          <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M250 185H625'); --dur: 1050ms"/>
+          <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M250 275H625'); --dur: 1050ms"/>
+          <circle class="ve-tok" data-s="4" r="6" style="offset-path: path('M250 275H625'); --dur: 1050ms"/>
+
+          <g class="ve-n" data-s="0 1 2 3 4">
+            <rect class="sh" x="30" y="142" width="220" height="88" rx="6"/>
+            <text x="140" y="176">Máy tính nhân viên</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="140" y="204">Hỏi: nganhang.vn</text>
+              <text class="sub" data-s="1" x="140" y="204">✕ Dễ bị lừa sang IP giả!</text>
+              <text class="sub" data-s="2" x="140" y="204">Đi làn riêng cổng 853</text>
+              <text class="sub" data-s="3" x="140" y="204">Trà trộn vào cổng 443</text>
+              <text class="sub" data-s="4" x="140" y="204">✓ Vừa kín vừa có dấu sáp</text>
+            </g>
+          </g>
+
+          <g class="ve-at slot-risk" data-s="1">
+            <rect x="295" y="54" width="285" height="68" rx="6"/>
+            <text x="437" y="82">1. UDP/53: Nhanh (10 ms)</text>
+            <text x="437" y="106">✕ Trộm Wi-Fi đọc &amp; tráo thẻ giả!</text>
+          </g>
+
+          <g class="ve-at slot-ok" data-s="2">
+            <rect x="295" y="146" width="285" height="68" rx="6"/>
+            <text x="437" y="174">2. DoT (Cổng riêng 853)</text>
+            <text x="437" y="198">✓ Trộm mù · Bảo vệ cty quản được</text>
+          </g>
+
+          <g class="ve-at slot-warn" data-s="3">
+            <rect x="295" y="238" width="285" height="72" rx="6"/>
+            <text x="437" y="266">3. Public DoH (Cổng Web 443)</text>
+            <text x="437" y="292">! Bảo vệ cty bị MÙ trước virus</text>
+          </g>
+
+          <g class="ve-at slot-ok" data-s="4">
+            <rect x="295" y="238" width="285" height="72" rx="6"/>
+            <text x="437" y="266">4. DoH/DoT Nội bộ + DNSSEC</text>
+            <text x="437" y="292">✓ Kín + Dấu sáp + Bảo vệ rõ</text>
+          </g>
+
+          <g class="ve-n is-key" data-s="0 1 2 3 4">
+            <rect class="sh" x="625" y="142" width="285" height="88" rx="6"/>
+            <text x="767" y="176">Tổng đài giải đáp DNS</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="767" y="204">Trả kết quả số nhà IP</text>
+              <text class="sub" data-s="1" x="767" y="204">Chậm hơn kẻ tráo thẻ giả</text>
+              <text class="sub" data-s="2" x="767" y="204">Mở khóa lần đầu ~38 ms</text>
+              <text class="sub" data-s="3" x="767" y="204">Vượt rào thẳng ra ngoài</text>
+              <text class="sub" data-s="4" x="767" y="204">Soi dấu sáp DNSSEC chính chủ</text>
+            </g>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/4">UDP/53 cổ điển: Không cần mở khóa xe nên cực nhanh (~10 ms) và bác bảo vệ công ty nhìn thấu 100%, nhưng hở sườn hoàn toàn trước kẻ nghe lén và tráo gói tin giả ở mạng công cộng.</li>
+          <li data-n="2/4">DoT (Cổng 853): Khóa kín câu hỏi trong ống TLS. Lần đầu mở khóa mất ~38 ms (những câu sau dùng lại ống ấm chỉ còn ~11 ms). Vì đi cổng riêng 853 nên công ty dễ dàng quản lý.</li>
+          <li data-n="3/4">DoH (Cổng 443): Giấu câu hỏi DNS chung với luồng lướt web HTTPS thông thường. Rất tốt cho người dùng cá nhân ở quán cà phê, nhưng nếu máy tính công ty tự ý gọi DoH ra ngoài thì bác bảo vệ Firewall không tài nào phát hiện được virus đang hỏi đường!</li>
+          <li data-n="4/4">Giải pháp trọn vẹn (DoH/DoT nội bộ + DNSSEC): Công ty chặn DoH tự phát ra ngoài, bắt mọi máy hỏi Tổng đài DoT/DoH của chính công ty (vừa chống nghe lén, vừa giữ mắt thần cho bảo vệ) và bật kiểm tra con dấu sáp DNSSEC để không tổng đài nào phía trên bị tráo sổ giả!</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước T5">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Nhớ ngắn gọn: DoH/DoT khóa kín đường đi nhưng không chứng minh tờ giấy là thật; DNSSEC chứng minh tờ giấy là thật nhưng không che chữ trên giấy.</figcaption>
+    </figure>
+
+    <h3>Bảng tổng kết dễ nhớ cho cả 4 phương án ở câu T5</h3>
+    <div class="ve-table">
+      <table>
+        <thead>
+          <tr>
+            <th>Phương án gửi câu hỏi</th>
+            <th>Hình ảnh ẩn dụ</th>
+            <th>Kẻ trộm Wi-Fi</th>
+            <th>Bảo vệ công ty</th>
+            <th>Tốc độ (Lần đầu / Ấm)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><b>UDP/53 cổ điển</b></td>
+            <td>Bưu thiếp không phong bì</td>
+            <td><span class="chip risk">Đọc &amp; tráo dễ dàng</span></td>
+            <td><span class="chip ok">Kiểm soát 100%</span></td>
+            <td class="num">10&nbsp;ms / 10&nbsp;ms</td>
+          </tr>
+          <tr>
+            <td><b>UDP/53 + DNSSEC</b></td>
+            <td>Bưu thiếp trần có đóng dấu sáp</td>
+            <td><span class="chip warn">Đọc được, cấm tráo</span></td>
+            <td><span class="chip ok">Kiểm soát 100%</span></td>
+            <td class="num">14&nbsp;ms / 12&nbsp;ms</td>
+          </tr>
+          <tr>
+            <td><b>Public DoH (Cổng 443)</b></td>
+            <td>Xe bọc thép lẫn vào đoàn xe Web</td>
+            <td><span class="chip ok">Mù tịt</span></td>
+            <td><span class="chip risk">Bảo vệ bị mù theo!</span></td>
+            <td class="num">42&nbsp;ms / 12&nbsp;ms</td>
+          </tr>
+          <tr>
+            <td><b>DoT/DoH Nội bộ + DNSSEC</b></td>
+            <td>Xe bọc thép về trạm cty + dấu sáp</td>
+            <td><span class="chip ok">Mù tịt &amp; Cấm tráo</span></td>
+            <td><span class="chip ok">Chuẩn an ninh cty</span></td>
+            <td class="num">15&nbsp;ms / 5&nbsp;ms</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<script src="assets/glossary.js"></script>
+<script>
+(function () {
+  var t1Mount = document.getElementById("t1-controls-mount");
+  if (t1Mount) {
+    t1Mount.innerHTML =
+      '<div class="live-controls">' +
+        '<label>1. Máy đo phát hiện bếp cháy <span class="val-readout" id="t1-v-det">30 giây</span>' +
+          '<input id="t1-in-det" type="range" min="5" max="90" step="5" value="30">' +
+        '</label>' +
+        '<label>2. Hạn giấy TTL ông chủ ghi <span class="val-readout" id="t1-v-ttl">60 giây</span>' +
+          '<input id="t1-in-ttl" type="range" min="5" max="300" step="5" value="60">' +
+        '</label>' +
+        '<label>3. Nhà mạng ISP tự ý giữ lâu <span class="val-readout" id="t1-v-isp">120 giây</span>' +
+          '<input id="t1-in-isp" type="range" min="0" max="300" step="15" value="120">' +
+        '</label>' +
+      '</div>';
+
+    var inDet = document.getElementById("t1-in-det");
+    var inTtl = document.getElementById("t1-in-ttl");
+    var inIsp = document.getElementById("t1-in-isp");
+    var phoneCache = 60;
+
+    function updateT1() {
+      var det = Number(inDet.value);
+      var ttl = Number(inTtl.value);
+      var isp = Number(inIsp.value);
+      var effTtl = Math.max(ttl, isp);
+      var total = det + effTtl + phoneCache;
+      var maxScale = 450;
+      var fullW = 880;
+
+      document.getElementById("t1-v-det").textContent = det + " giây";
+      document.getElementById("t1-v-ttl").textContent = ttl + " giây";
+      document.getElementById("t1-v-isp").textContent = isp + " giây";
+      document.getElementById("t1-dns-total-lbl").textContent = total + " giây bị lỗi (chậm gấp " + Math.round(total / 2) + " lần Anycast)";
+
+      var wDet = Math.max(10, Math.round((det / maxScale) * fullW));
+      var wTtl = Math.max(10, Math.round((effTtl / maxScale) * fullW));
+      var wCli = Math.max(10, Math.round((phoneCache / maxScale) * fullW));
+      if (wDet + wTtl + wCli > fullW) {
+        var ratio = fullW / (wDet + wTtl + wCli);
+        wDet = Math.round(wDet * ratio);
+        wTtl = Math.round(wTtl * ratio);
+        wCli = fullW - wDet - wTtl;
+      }
+
+      document.getElementById("t1-bar-det").setAttribute("width", String(wDet));
+      document.getElementById("t1-bar-ttl").setAttribute("x", String(20 + wDet));
+      document.getElementById("t1-bar-ttl").setAttribute("width", String(wTtl));
+      document.getElementById("t1-bar-cli").setAttribute("x", String(20 + wDet + wTtl));
+      document.getElementById("t1-bar-cli").setAttribute("width", String(wCli));
+
+      var note = isp > ttl ? " (ISP đè TTL gốc)" : "";
+      document.getElementById("t1-seg-lbl").textContent =
+        "Vàng: Đo lỗi " + det + "s · Đỏ: ISP giữ " + effTtl + "s" + note + " · Xanh: Máy nhớ " + phoneCache + "s";
+    }
+
+    inDet.addEventListener("input", updateT1);
+    inTtl.addEventListener("input", updateT1);
+    inIsp.addEventListener("input", updateT1);
+    updateT1();
+  }
+
+  var t4Mount = document.getElementById("t4-controls-mount");
+  if (t4Mount) {
+    t4Mount.innerHTML =
+      '<div class="live-controls">' +
+        '<div class="mode-btns" role="group" aria-label="Cách cấu hình Quầy Go">' +
+          '<button type="button" data-t4-mode="pinned" aria-pressed="true">1. Mặc định (Giữ chặt ống cũ)</button>' +
+          '<button type="button" data-t4-mode="nokeep" aria-pressed="false">2. Đập ống sau mỗi đơn (Tắt Pool)</button>' +
+          '<button type="button" data-t4-mode="goaway" aria-pressed="false">3. Hẹn 2 phút xoay ống + Chia đều</button>' +
+        '</div>' +
+        '<label>Tổng số Máy Pha Chế (2 máy cũ + mở thêm máy mới) <span class="val-readout" id="t4-v-pods">4 Máy</span>' +
+          '<input id="t4-in-pods" type="range" min="2" max="6" step="1" value="4">' +
+        '</label>' +
+      '</div>';
+
+    var currentMode = "pinned";
+    var inPods = document.getElementById("t4-in-pods");
+    var layer = document.getElementById("t4-bars-layer");
+    var btns = t4Mount.querySelectorAll("button[data-t4-mode]");
+
+    function renderT4() {
+      var n = Number(inPods.value);
+      document.getElementById("t4-v-pods").textContent = n + " Máy (2 cũ + " + (n - 2) + " mới bật)";
+      var shares = [];
+      var latency = "";
+      var churn = "";
+      var barClass = "pod-bar-even";
+
+      for (var i = 0; i < n; i++) {
+        if (currentMode === "pinned") {
+          shares.push(i < 2 ? 50 : 0);
+          latency = "Tốc độ 1 đơn: 1.8 ms (Nhanh, nhưng 2 máy cũ sắp cháy còn máy mới ngồi không!)";
+          churn = "Tình trạng: Máy mới nhận 0% đơn vì Go không hỏi lại DNS";
+          barClass = "pod-bar-hot";
+        } else if (currentMode === "nokeep") {
+          shares.push(Math.round(100 / n));
+          latency = "Tốc độ 1 đơn: 36.5 ms (Chậm gấp 20 lần vì mỗi ly phải mở khóa nối dây lại!)";
+          churn = "Tình trạng: Chia đều đơn, nhưng máy chủ kiệt sức vì mở/đóng cửa liên tục";
+          barClass = "pod-bar-warn";
+        } else {
+          shares.push(Math.round(100 / n));
+          latency = "Tốc độ 1 đơn: 1.9 ms (Vừa giữ ống siêu tốc, vừa tự chia việc mỗi 2 phút!)";
+          churn = "Tình trạng: Chuẩn Production — Cả " + n + " máy đều nhận việc đều đặn";
+          barClass = "pod-bar-even";
+        }
+      }
+
+      var svgHtml =
+        '<text class="svg-title" x="20" y="28">' + latency + '</text>' +
+        '<text class="svg-sub" x="20" y="50">' + churn + '</text>';
+
+      var startY = 72;
+      var rowH = Math.min(26, Math.floor(152 / n));
+      for (var j = 0; j < n; j++) {
+        var y = startY + j * rowH;
+        var pct = shares[j];
+        var w = Math.max(4, Math.round((pct / 100) * 590));
+        var podLabel = j < 2 ? "Máy cũ #" + (j + 1) : "Máy MỚI #" + (j + 1);
+        var cls = (currentMode === "pinned" && j >= 2) ? "bar-bg" : barClass;
+        svgHtml +=
+          '<text class="svg-sub" x="20" y="' + (y + 15) + '">' + podLabel + '</text>' +
+          '<rect class="bar-bg" x="195" y="' + y + '" width="590" height="' + (rowH - 6) + '" rx="3"/>' +
+          '<rect class="' + cls + '" x="195" y="' + y + '" width="' + (pct === 0 ? 0 : w) + '" height="' + (rowH - 6) + '" rx="3"/>' +
+          '<text class="svg-mono" x="900" y="' + (y + 15) + '" text-anchor="end">' + pct + '% đơn</text>';
+      }
+      layer.innerHTML = svgHtml;
+    }
+
+    for (var b = 0; b < btns.length; b++) {
+      btns[b].addEventListener("click", function () {
+        currentMode = this.getAttribute("data-t4-mode");
+        for (var k = 0; k < btns.length; k++) {
+          btns[k].setAttribute("aria-pressed", btns[k] === this ? "true" : "false");
+        }
+        renderT4();
+      });
+    }
+    inPods.addEventListener("input", renderT4);
+    renderT4();
+  }
+})();
+</script>
+</body>
+</html>

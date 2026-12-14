@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 3 · BGP và Anycast Edge khác gì cách trỏ IP thông thường?</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 860px; } }
+  .ctrl-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 12px 16px;
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    margin-bottom: 12px;
+  }
+  .ctrl-row button {
+    font: 600 12.5px var(--font-mono);
+    padding: 7px 13px;
+    border-radius: var(--r-1);
+    border: 1px solid var(--border-bright);
+    background: var(--bg);
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+  .ctrl-row button[aria-pressed="true"] {
+    background: var(--accent-dim);
+    color: var(--text);
+    border-color: var(--accent);
+  }
+  .svg-h { fill: var(--text); font: 600 15px var(--font-body); }
+  .svg-m { fill: var(--text-dim); font: 500 14px var(--font-mono); }
+  .b-card { fill: var(--surface); stroke: var(--border-bright); stroke-width: 1.5; }
+  .b-ok { fill: color-mix(in srgb, var(--ok) 18%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  .b-risk { fill: color-mix(in srgb, var(--risk) 20%, var(--surface)); stroke: var(--risk); stroke-width: 2; }
+  .e-ok { fill: none; stroke: var(--ok); stroke-width: 3; }
+  .e-risk { fill: none; stroke: var(--risk); stroke-width: 3; stroke-dasharray: 6 5; }
+  @media print { .ctrl-row { display: none; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="Các trang phụ giải thích thuật ngữ">
+    <a href="dns-ip-ttl.html">1. DNS &amp; TTL</a>
+    <a href="isp-stub-firewall.html">2. Stub, ISP &amp; Firewall</a>
+    <a href="bgp-anycast.html" aria-current="page">3. BGP &amp; Anycast</a>
+    <a href="zone-apex-records.html">4. Zone Apex &amp; CNAME</a>
+    <a href="split-horizon-vpc.html">5. VPC &amp; Split-Horizon</a>
+    <a href="tcp-pool-k8s-pod.html">6. TCP Pool &amp; K8s Pod</a>
+    <a href="udp53-doh-dot-dnssec.html">7. UDP/53, DoH &amp; DNSSEC</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-bgp">
+    <p class="eyebrow">Trang phụ nền tảng 3 / 7 · Bí mật của Cloudflare Edge</p>
+    <h1>Unicast là <span class="num">mỗi quán 1 số nhà riêng</span>, còn BGP Anycast là <span class="num">300 quán đeo chung 1 số nhà</span></h1>
+    <p class="lead">Nhờ đeo chung một số nhà IP duy nhất, khi chi nhánh Sài Gòn cúp điện, cảnh sát giao thông mạng (<b>Router BGP</b>) tự vẫy xe của bạn rẽ sang chi nhánh Singapore trong chưa đầy 2 giây mà điện thoại bạn không hề hay biết!</p>
+  </header>
+
+  <div class="story-banner" id="sec-anycast">
+    <span class="chip info">So sánh cực dễ hiểu: Gọi số riêng vs Gọi số khẩn cấp 114</span>
+    <p>Cách bình thường (<b>Unicast</b>) giống như bạn lưu số di động cá nhân của anh chủ quán Quận 1 (<code>0901...</code>): anh ấy tắt máy là bạn gọi tò tí te ngay, phải lên danh bạ tra số anh chủ Quận 3. Ngược lại, <a class="ve-term" href="bgp-anycast.html#sec-anycast" data-term="anycast">BGP Anycast</a> giống như <b>số cứu hỏa 114</b>: cả nước có hàng trăm trạm cứu hỏa (<a class="ve-term" href="bgp-anycast.html#sec-anycast" data-term="edge-pop">Edge PoP</a>) nhưng dùng chung đúng một số <code>114</code>. Hệ thống tổng đài đường trục (<a class="ve-term" href="bgp-anycast.html#sec-bgp" data-term="bgp">BGP</a>) tự nối máy bạn vào trạm gần nhà nhất; nếu trạm đó sập, cuộc gọi tự nhảy sang trạm kế bên ngay lập tức!</p>
+  </div>
+
+  <section>
+    <div class="sec-head">
+      <p class="ve-label caps">Thử nghiệm bẻ làn</p>
+      <h2>Bấm đánh sập Trạm Sài Gòn để thấy sự khác biệt giữa Unicast (DNS) và BGP Anycast</h2>
+    </div>
+
+    <figure id="fig-anycast-sim">
+      <div id="bgp-controls"></div>
+      <div class="frame">
+        <svg id="bgp-svg" class="ve-svg" viewBox="0 0 880 280" role="img" aria-label="Mô phỏng bẻ làn tự động của BGP Anycast so với Unicast khi trạm Sài Gòn gặp sự cố">
+          <g id="bgp-scene"></g>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Với BGP Anycast, địa chỉ đích trên gói tin không hề thay đổi (vẫn là 104.16.0.1), nên mọi bộ nhớ đệm DNS cũ trên máy khách đều không gây hại.</figcaption>
+    </figure>
+  </section>
+</main>
+<script src="../assets/glossary.js"></script>
+<script>
+(function () {
+  var mount = document.getElementById("bgp-controls");
+  var scene = document.getElementById("bgp-scene");
+  if (!mount || !scene) return;
+
+  mount.innerHTML =
+    '<div class="ctrl-row">' +
+      '<button type="button" id="m-uni" aria-pressed="false">Cách cũ: Unicast (Mỗi trạm 1 IP riêng)</button>' +
+      '<button type="button" id="m-any" aria-pressed="true">Cloudflare: BGP Anycast (Chung IP 104.16.0.1)</button>' +
+      '<button type="button" id="m-crash" aria-pressed="false">💥 Đánh sập Trạm Sài Gòn!</button>' +
+    '</div>';
+
+  var isAnycast = true;
+  var crashed = false;
+
+  function draw() {
+    document.getElementById("m-uni").setAttribute("aria-pressed", isAnycast ? "false" : "true");
+    document.getElementById("m-any").setAttribute("aria-pressed", isAnycast ? "true" : "false");
+    var cBtn = document.getElementById("m-crash");
+    cBtn.setAttribute("aria-pressed", crashed ? "true" : "false");
+    cBtn.textContent = crashed ? "✓ Mở lại Trạm Sài Gòn" : "💥 Đánh sập Trạm Sài Gòn!";
+
+    var sgnIp = isAnycast ? "IP: 104.16.0.1" : "IP riêng: 198.51.100.10";
+    var sinIp = isAnycast ? "IP: 104.16.0.1 (Trùng IP!)" : "IP riêng: 203.0.113.20";
+    var cliDest = isAnycast ? "Gửi tới: 104.16.0.1" : "Giấy nhớ cũ: 198.51.100.10";
+
+    var topLineCls = crashed ? "e-risk" : "e-ok";
+    var botLineCls = "";
+    var routerSub = "Chỉ vào trạm gần nhất";
+    var statusText = "";
+
+    if (!crashed) {
+      statusText = "Bình thường: Xe giao hàng chạy vào Trạm Sài Gòn gần nhất (15 ms).";
+    } else if (!isAnycast) {
+      statusText = "✕ LỖI UNICAST: Giấy nhớ trên máy vẫn ghi số .10 nên xe cứ đâm đầu vào Trạm Sài Gòn đã sập!";
+      routerSub = "Bắt buộc đi theo IP .10";
+    } else {
+      botLineCls = "e-ok";
+      statusText = "✓ ANYCAST CỨU NGUY: Vẫn giữ nguyên số 104.16.0.1 nhưng Router BGP tự bẻ làn sang Singapore trong < 2 giây!";
+      routerSub = "Tự bẻ làn sang Singapore!";
+    }
+
+    var html =
+      '<text class="svg-h" x="30" y="32">' + statusText + '</text>' +
+      '<path class="e-ok" d="M240 155H325"/>' +
+      '<path class="' + topLineCls + '" d="M555 135L625 98"/>';
+
+    if (botLineCls) {
+      html += '<path class="' + botLineCls + '" d="M555 175L625 212"/>';
+    }
+
+    html +=
+      '<rect class="b-card" x="30" y="110" width="210" height="90" rx="7"/>' +
+      '<text class="svg-h" x="135" y="146" text-anchor="middle">Điện thoại bạn (VN)</text>' +
+      '<text class="svg-m" x="135" y="176" text-anchor="middle">' + cliDest + '</text>' +
+
+      '<rect class="b-card" x="325" y="110" width="230" height="90" rx="7"/>' +
+      '<text class="svg-h" x="440" y="146" text-anchor="middle">Ngã tư Router BGP</text>' +
+      '<text class="svg-m" x="440" y="176" text-anchor="middle">' + routerSub + '</text>' +
+
+      '<rect class="' + (crashed ? "b-risk" : "b-ok") + '" x="625" y="55" width="230" height="84" rx="7"/>' +
+      '<text class="svg-h" x="740" y="88" text-anchor="middle">' + (crashed ? "✕ Trạm Sài Gòn SẬP" : "✓ Trạm Edge Sài Gòn") + '</text>' +
+      '<text class="svg-m" x="740" y="116" text-anchor="middle">' + sgnIp + '</text>' +
+
+      '<rect class="' + (crashed && isAnycast ? "b-ok" : "b-card") + '" x="625" y="170" width="230" height="84" rx="7"/>' +
+      '<text class="svg-h" x="740" y="203" text-anchor="middle">Trạm Edge Singapore</text>' +
+      '<text class="svg-m" x="740" y="231" text-anchor="middle">' + sinIp + '</text>';
+
+    scene.innerHTML = html;
+  }
+
+  document.getElementById("m-uni").addEventListener("click", function () { isAnycast = false; draw(); });
+  document.getElementById("m-any").addEventListener("click", function () { isAnycast = true; draw(); });
+  document.getElementById("m-crash").addEventListener("click", function () { crashed = !crashed; draw(); });
+  draw();
+})();
+</script>
+</body>
+</html>

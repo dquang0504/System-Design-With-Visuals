@@ -1,0 +1,1039 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Phần 2 · Go Scheduler Q4–Q7: CFS throttle, goroutine leak, preemption, bug AI sinh ra</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .vkey-box {
+    background: var(--surface);
+    border: 1.5px solid var(--border-bright);
+    border-radius: var(--r-2);
+    padding: var(--s-4);
+    margin: var(--s-4) 0;
+  }
+  .vkey-box p { margin: var(--s-2) 0 0 0; max-width: 72ch; }
+  .interview-box {
+    background: var(--surface);
+    border: 1.5px solid var(--accent);
+    border-radius: var(--r-2);
+    padding: var(--s-4);
+    margin: var(--s-5) 0;
+  }
+  .interview-box h3 { margin-top: var(--s-2); }
+  .interview-box li, .interview-box p { max-width: 80ch; }
+  .live-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-4);
+    align-items: center;
+    padding: var(--s-3) var(--s-4);
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    margin-bottom: var(--s-3);
+  }
+  .live-controls label {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-1);
+    font: 500 var(--t-small) var(--font-mono);
+    color: var(--text-dim);
+    min-width: 200px;
+    flex: 1;
+  }
+  .live-controls label span.val-readout { color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .live-controls input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .svg-title { fill: var(--text); font: 600 15px var(--font-body); }
+  .svg-sub { fill: var(--text-dim); font: 500 14px var(--font-mono); }
+  .svg-mono { fill: var(--text); font: 600 14px var(--font-mono); font-variant-numeric: tabular-nums; }
+  .slot-ok rect { fill: color-mix(in srgb, var(--ok) 18%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  .slot-warn rect { fill: color-mix(in srgb, var(--warn) 20%, var(--surface)); stroke: var(--warn); stroke-width: 2; }
+  .slot-risk rect { fill: color-mix(in srgb, var(--risk) 22%, var(--surface)); stroke: var(--risk); stroke-width: 2; }
+  .slot-ok text, .slot-warn text, .slot-risk text { fill: var(--text); font: 600 14px var(--font-mono); text-anchor: middle; }
+  .bar-bg { fill: var(--surface); stroke: var(--border-bright); stroke-width: 1; }
+  .bar-run { fill: var(--ok); }
+  .bar-throttle { fill: var(--risk); }
+  .bar-base { fill: var(--text-dim); }
+  .bar-leak { fill: var(--risk); }
+  details { margin: var(--s-3) 0; background: var(--surface); border: 1px solid var(--border-bright); border-radius: var(--r-2); padding: var(--s-2) var(--s-4); }
+  details summary { cursor: pointer; font-weight: 600; }
+  details pre { overflow-x: auto; }
+  .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--s-3); }
+  .pair h4 { margin: var(--s-2) 0; }
+  @media print { .live-controls { display: none; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <nav class="concept-nav-pills" aria-label="Các phần của bộ học liệu">
+    <a href="index.html">Phần 1 · Nền tảng + Q1–Q3</a>
+    <a href="q4-q7.html" aria-current="page">Phần 2 · Q4–Q7</a>
+    <a href="t1-t5.html">Phần 3 · Trade-off T1–T5</a>
+  </nav>
+</div>
+<nav class="ve-toc" data-layout="side" aria-label="Lộ trình Q4 đến Q7">
+  <div>
+    <a href="#top-q4q7">Mở đầu Phần 2</a>
+    <a href="#q4">Q4 · Cầu dao CFS: p99 vọt 10x</a>
+    <a href="#q5">Q5 · Phiếu order kẹt mãi: leak</a>
+    <a href="#q6">Q6 · Chuông SIGURG &amp; STW</a>
+    <a href="#q7">Q7 · Bug AI sinh ra &amp; cách bắt</a>
+  </div>
+  <span class="pos"></span>
+</nav>
+<main>
+  <header id="top-q4q7">
+    <p class="eyebrow">Phần 2 · Nhà hàng Bếp Go khi gặp sự cố thật</p>
+    <h1>Bốn sự cố <span class="num">production</span>: bị ngắt điện, phiếu kẹt, đầu bếp không chịu dừng, và bug do AI viết</h1>
+    <p class="lead">Mỗi câu mở bằng một tình huống trong nhà hàng. Thuật ngữ có gạch chấm bi: rê chuột để xem giải nghĩa, bấm để mở trang phụ. Nhớ lại ánh xạ: <a class="ve-term" href="concepts/g-m-p.html#sec-g" data-term="goroutine">goroutine</a> = tờ phiếu order, <a class="ve-term" href="concepts/g-m-p.html#sec-m" data-term="m-thread">M</a> = đầu bếp, <a class="ve-term" href="concepts/g-m-p.html#sec-p" data-term="p-processor">P</a> = quầy bếp.</p>
+    <p class="meta">Các con số có nhãn "minh họa" là mô hình đơn giản hóa, không phải kết quả đo thật</p>
+  </header>
+
+  <section id="q4">
+    <div class="sec-head">
+      <p class="ve-label caps">Câu hỏi Q4</p>
+      <h2>Pod chạy trên node 64 core, đặt <code>limits.cpu: "2"</code>, không dùng automaxprocs. Vì sao p99 vọt gấp 10 lần dù CPU trung bình trông thấp?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip info">Tình huống tại nhà hàng</span>
+      <p>Nhà hàng có <b>64 quầy bếp</b>. Nhưng công ty điện chỉ cấp cho chi nhánh này <b>200 phút·bếp điện mỗi 100 phút thực</b> (tương đương 2 quầy chạy liên tục). Đầu bếp thấy 64 quầy thì bật cả 64. Cả 64 quầy cùng đốt điện: <b>200 ÷ 64 ≈ 3 phút</b> là hết điện. Cầu dao ngắt, cả bếp đứng im <b>gần 97 phút</b> còn lại của chu kỳ. Khách đặt món đúng lúc đó phải chờ.</p>
+      <p>Đây là cơ chế <a class="ve-term" href="concepts/gomaxprocs-cfs.html#sec-cfs" data-term="cfs-throttle">CFS throttle</a>. Bản Go trước 1.25 đặt <a class="ve-term" href="concepts/gomaxprocs-cfs.html#sec-gomaxprocs" data-term="gomaxprocs">GOMAXPROCS</a> = số core của máy (64), bỏ qua quota của pod.</p>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip warn">Chìa khóa thị giác Q4</span>
+      <p><b>Bật 64 quầy nhưng chỉ có điện cho 2 quầy: điện cạn sau ~3ms, rồi cầu dao ngắt ~97ms.</b> Độ trễ không tăng đều mà bị "đóng băng" từng đợt.</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-q4-cfs">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 880 350" role="img" aria-label="64 P đốt hết quota 200ms trong khoảng 3ms của chu kỳ 100ms rồi bị khóa 97ms; GOMAXPROCS=2 thì chạy đều">
+          <path class="ve-e" data-s="0 1 2 3 4" d="M265 62H322"/>
+          <path class="ve-e" data-s="0 1 2 3 4" d="M557 62H615"/>
+          <path class="ve-e is-hot" data-s="1 2 3" d="M732 100V152"/>
+          <circle class="ve-tok" data-s="1" r="6" style="offset-path: path('M732 100V152'); --dur: 1000ms"/>
+          <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M732 100V152'); --dur: 600ms"/>
+
+          <g class="ve-n" data-s="0 1 2 3 4">
+            <rect class="sh" x="30" y="20" width="235" height="80" rx="6"/>
+            <text x="147" y="52">Node (máy chủ)</text>
+            <text class="sub" x="147" y="78">64 core CPU thật</text>
+          </g>
+          <g class="ve-n" data-s="0 1 2 3 4">
+            <rect class="sh" x="322" y="20" width="235" height="80" rx="6"/>
+            <text x="440" y="52">Pod trong K8s</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0 1" x="440" y="78">limits.cpu = 2</text>
+              <text class="sub" data-s="2" x="440" y="78">dùng 200 / 200 ms</text>
+              <text class="sub" data-s="3" x="440" y="78">✕ cạn quota: bị khóa</text>
+              <text class="sub" data-s="4" x="440" y="78">quota đủ dùng</text>
+            </g>
+          </g>
+          <g class="ve-n is-key" data-s="0 1 2 3 4">
+            <rect class="sh" x="615" y="20" width="235" height="80" rx="6"/>
+            <text x="732" y="52">Go runtime (cũ)</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="732" y="78">GOMAXPROCS = 64</text>
+              <text class="sub" data-s="1 2 3" x="732" y="78">64 P chạy song song</text>
+              <text class="sub" data-s="4" x="732" y="78">sửa: GOMAXPROCS = 2</text>
+            </g>
+          </g>
+
+          <text class="svg-sub" x="40" y="140">Chu kỳ CFS 100ms, Go cũ với 64 P</text>
+          <rect class="bar-bg" x="40" y="156" width="800" height="40" rx="4"/>
+          <g class="ve-at slot-ok" data-s="2 3 4">
+            <rect x="40" y="156" width="25" height="40" rx="2"/>
+          </g>
+          <g class="ve-at slot-risk" data-s="3 4">
+            <rect x="65" y="156" width="775" height="40" rx="2"/>
+            <text x="452" y="182">✕ ĐÓNG BĂNG ~97ms: mọi thread bị khóa</text>
+          </g>
+          <g class="ve-at" data-s="2 3 4">
+            <text class="svg-mono" x="40" y="220">▲ chạy ~3ms</text>
+          </g>
+          <g class="ve-at" data-s="3 4">
+            <text class="svg-sub" x="840" y="220" text-anchor="end">request dở dang đứng chờ tới hết chu kỳ</text>
+          </g>
+
+          <g class="ve-at" data-s="4">
+            <text class="svg-sub" x="40" y="262">Sau khi sửa: GOMAXPROCS = 2 (2 P × 100ms = 200ms)</text>
+          </g>
+          <rect class="bar-bg" data-s="4" x="40" y="276" width="800" height="40" rx="4" style="display:none"/>
+          <g class="ve-at slot-ok" data-s="4">
+            <rect x="40" y="276" width="800" height="40" rx="2"/>
+            <text x="440" y="302">✓ chạy đều cả 100ms, không bị khóa</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/5">Bước 1 — Cấu hình: Node có 64 core, nhưng pod chỉ được cấp <code>limits.cpu = 2</code>, nghĩa là quota 200ms CPU cho mỗi chu kỳ 100ms. Go (trước 1.25) vẫn nhìn thấy 64 core nên đặt GOMAXPROCS = 64.</li>
+          <li data-n="2/5">Bước 2 — Cả 64 P cùng chạy: mỗi 1ms thực, 64 P ăn khoảng 64ms CPU. Giống 64 quầy cùng đốt điện một lúc.</li>
+          <li data-n="3/5">Bước 3 — Quota cạn: 200ms ÷ 64 ≈ 3.1ms. Chỉ sau khoảng 3ms của chu kỳ 100ms, pod đã dùng hết điện (quota) của cả chu kỳ.</li>
+          <li data-n="4/5">Bước 4 — Throttle: kernel đóng băng mọi thread của pod trong ~97ms còn lại. Request đang xử lý dở đứng im, không ai chạy. Request đến lúc này cộng thêm tới ~97ms chờ. Một request bình thường 10ms có thể thành ~100ms: p99 gấp ~10 lần.</li>
+          <li data-n="5/5">Bước 5 — Sửa: đặt GOMAXPROCS khớp quota (2). Chỉ 2 P chạy, tổng 200ms CPU trải đều trọn 100ms nên không bao giờ chạm trần, không bị đóng băng.</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước Q4">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Con số trong hình là xấp xỉ: 200ms ÷ 64 ≈ 3.1ms chạy, ≈ 96.9ms bị khóa. Hình minh họa, thực tế tải không luôn kín 64 P.</figcaption>
+    </figure>
+
+    <h3>Tự tay kéo thử: quota, GOMAXPROCS và tải quyết định bao lâu bị khóa</h3>
+    <p>Mô hình: mỗi P đang bận đốt 1ms CPU mỗi 1ms thực. Số P bận = nhỏ hơn giữa GOMAXPROCS và "số goroutine muốn chạy". Quota mỗi chu kỳ 100ms = quota × 100ms. Chạy được bao lâu = quota ÷ số P bận (tối đa 100ms).</p>
+    <figure id="fig-q4-live">
+      <div id="q4-live-mount"></div>
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 880 210" role="img" aria-label="Thanh 100ms chia phần chạy và phần bị throttle theo thanh trượt">
+          <text class="svg-sub" x="20" y="24">0 ms</text>
+          <text class="svg-sub" x="860" y="24" text-anchor="end">100 ms (hết chu kỳ CFS)</text>
+          <rect class="bar-bg" x="20" y="36" width="840" height="44" rx="4"/>
+          <rect id="q4-run" class="bar-run" x="20" y="36" width="26" height="44" rx="2"/>
+          <rect id="q4-thr" class="bar-throttle" x="46" y="36" width="814" height="44" rx="2"/>
+          <text id="q4-l1" class="svg-mono" x="20" y="112">Chạy: ...</text>
+          <text id="q4-l2" class="svg-mono" x="20" y="140">Bị khóa: ...</text>
+          <text id="q4-l3" class="svg-sub" x="20" y="168">...</text>
+          <text id="q4-l4" class="svg-sub" x="20" y="194">...</text>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Mô hình minh họa (illustrative): thử đặt GOMAXPROCS = 2 với quota 2 rồi so với 64. Phần đỏ biến mất.</figcaption>
+    </figure>
+
+    <h3>Cách sửa và đánh đổi</h3>
+    <div class="ve-table">
+      <table>
+        <thead><tr><th>Cách sửa</th><th>Cơ chế</th><th>Đánh đổi</th></tr></thead>
+        <tbody>
+          <tr><td><b><a class="ve-term" href="concepts/gomaxprocs-cfs.html#sec-automaxprocs" data-term="automaxprocs">automaxprocs</a></b> (<code>go.uber.org/automaxprocs</code>)</td><td>Đọc quota từ cgroup lúc khởi động, gọi <code>runtime.GOMAXPROCS</code> cho khớp.</td><td><span class="chip ok">Chạy được cả Go cũ</span> thêm một dependency</td></tr>
+          <tr><td><b>Env <code>GOMAXPROCS</code></b> từ downward API</td><td>K8s truyền <code>limits.cpu</code> vào biến môi trường, runtime đọc khi khởi động.</td><td><span class="chip ok">Không cần code</span> <span class="chip warn">Phải nhớ cấu hình từng workload</span></td></tr>
+          <tr><td><b>Go 1.25+</b> (<code>go.mod</code> ghi <code>go 1.25</code> trở lên)</td><td>Runtime tự nhìn giới hạn CPU của cgroup và đặt GOMAXPROCS theo đó, cập nhật khi giới hạn đổi. Nếu bạn tự đặt env <code>GOMAXPROCS</code> hoặc gọi <code>runtime.GOMAXPROCS</code> thì hành vi tự động này tắt.</td><td><span class="chip ok">Mặc định đúng</span> <span class="chip warn">Làm tròn lên theo release notes, kiểm tra quota lẻ</span></td></tr>
+          <tr><td><b>Tăng limit hoặc bỏ limit</b>, chỉ giữ request</td><td>Không còn trần cứng nên không bị throttle.</td><td><span class="chip risk">Mất cô lập: một pod ồn ào ảnh hưởng hàng xóm</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <details>
+      <summary>YAML + code mẫu: truyền limits.cpu vào GOMAXPROCS</summary>
+      <pre><code>env:
+- name: GOMAXPROCS
+  valueFrom:
+    resourceFieldRef:
+      resource: limits.cpu
+
+import _ "go.uber.org/automaxprocs"</code></pre>
+    </details>
+
+    <div class="interview-box">
+      <span class="chip ok">Chốt hạ phỏng vấn Q4</span>
+      <h3>Trả lời đủ mọi vế</h3>
+      <ul>
+        <li><b>Nguyên nhân:</b> Go (trước 1.25) set <code>GOMAXPROCS</code> = số logical CPU của node (64), không biết cgroup CPU quota (<code>cpu.max = 200000 100000</code>). Runtime lên lịch cho 64 P chạy song song.</li>
+        <li><b>Cơ chế CFS bandwidth throttling:</b> 64 P đốt quota 200ms trong ≈ 200/64 ≈ 3ms. Phần còn lại ≈ 97ms của chu kỳ 100ms, mọi thread bị throttle. Request đang chạy dở bị đóng băng, tail latency cộng thêm tới ~97ms nên p99 vọt khoảng 10x.</li>
+        <li><b>Vì sao CPU trung bình trông thấp:</b> trung bình theo phút che mất đợt "chạy 3ms rồi khóa 97ms" mỗi 100ms. Phải nhìn <code>container_cpu_cfs_throttled_periods_total</code> và <code>nr_throttled</code> trong <code>cpu.stat</code>.</li>
+        <li><b>Tác động phụ:</b> GC dùng khoảng 25% số P làm worker nền (16 worker với 64 P) nên ăn quota rất nhanh; STW có thể kéo dài khi thread bị throttle giữa chừng.</li>
+        <li><b>Sửa:</b> automaxprocs; env từ <code>resourceFieldRef: limits.cpu</code>; hoặc Go 1.25+ (cgroup-aware GOMAXPROCS, tự cập nhật khi limit đổi).</li>
+        <li><b>Trade-off:</b> khớp quota thì ổn định nhưng giới hạn song song CPU khi burst; bỏ limit thì hết throttle nhưng mất cô lập hàng xóm.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="q5">
+    <div class="sec-head">
+      <p class="ve-label caps">Câu hỏi Q5</p>
+      <h2>Handler telemetry spawn goroutine ghi vào unbuffered channel rồi return sớm khi context timeout. Truy vết chính xác chuyện gì rò rỉ, tới bao giờ OOM, và sửa thế nào?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip info">Tình huống tại nhà hàng</span>
+      <p>Phục vụ nhận order, giao phiếu cho một đầu bếp rồi đứng chờ ở cửa sổ. Phục vụ chỉ chờ tối đa 2 giây rồi <b>bỏ về</b> (<a class="ve-term" href="concepts/channel-leak.html#sec-ctx" data-term="ctx">context</a> timeout). Đầu bếp nấu xong ở giây thứ 3, mang món tới cửa sổ: <b>không còn ai đứng đó</b>. Cửa sổ kiểu "tay trao tay" (<a class="ve-term" href="concepts/channel-leak.html#sec-chan" data-term="unbuffered-chan">unbuffered channel</a>) không có bàn để đặt xuống nên đầu bếp đứng cầm món chờ mãi. Phiếu + đầu bếp + món kẹt trong kho: đó là <a class="ve-term" href="concepts/channel-leak.html#sec-leak" data-term="goroutine-leak">goroutine leak</a>.</p>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip risk">Chìa khóa thị giác Q5</span>
+      <p><b>Người gửi đứng cầm món ở cửa sổ, người nhận đã bỏ về.</b> Mỗi lần timeout để lại một goroutine + toàn bộ payload nằm kho vĩnh viễn, cho tới khi hết chỗ (<a class="ve-term" href="concepts/channel-leak.html#sec-oom" data-term="oom">OOM</a>).</p>
+    </div>
+
+    <details>
+      <summary>Code lỗi: ai nhận kết quả khi handler đã return?</summary>
+      <pre><code>func Handle(ctx context.Context, payload []byte) (Result, error) {
+    ch := make(chan Result)
+    go func() { ch &lt;- process(payload) }()
+    select {
+    case r := &lt;-ch:
+        return r, nil
+    case &lt;-ctx.Done():
+        return Result{}, ctx.Err()
+    }
+}</code></pre>
+    </details>
+
+    <figure class="ve-steps" id="fig-q5-leak">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 880 440" role="img" aria-label="Truy vết từng bước: handler spawn goroutine, ctx timeout, handler return, goroutine kẹt ở chan send, giữ stack và payload, lặp lại tới OOM">
+          <path class="ve-e" data-s="0 1 2 3 4 5" d="M147 140V92H732V140"/>
+          <text class="ve-el" data-s="0 1 2 3 4 5" x="440" y="80">go func() { ch &lt;- process(payload) }</text>
+          <path class="ve-e is-hot" data-s="3 4 5" d="M615 182H557"/>
+          <path class="ve-e" data-s="2 3 4 5" d="M322 182H265" style="stroke-dasharray: 5 5"/>
+          <circle class="ve-tok" data-s="0" r="6" style="offset-path: path('M147 140V92H732V140'); --dur: 1500ms"/>
+          <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M615 182H557'); --dur: 900ms"/>
+
+          <g class="ve-n" data-s="0 1 2 3 4 5">
+            <rect class="sh" x="30" y="140" width="235" height="84" rx="6"/>
+            <text x="147" y="172">Handler (select)</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="147" y="198">spawn rồi vào select</text>
+              <text class="sub" data-s="1" x="147" y="198">chờ ch hoặc ctx.Done</text>
+              <text class="sub" data-s="2 3 4 5" x="147" y="198">✕ ctx hết hạn: return</text>
+            </g>
+          </g>
+          <g class="ve-n" data-s="0 1 2 3 4 5">
+            <rect class="sh" x="322" y="140" width="235" height="84" rx="6"/>
+            <text x="440" y="172">Kênh ch (cap = 0)</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0 1 2" x="440" y="198">trống, không có bàn</text>
+              <text class="sub" data-s="3 4 5" x="440" y="198">✕ không ai nhận</text>
+            </g>
+          </g>
+          <g class="ve-n is-key" data-s="0 1 2 3 4 5">
+            <rect class="sh" x="615" y="140" width="235" height="84" rx="6"/>
+            <text x="732" y="172">goroutine gửi</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="732" y="198">mới sinh, stack ~2KB</text>
+              <text class="sub" data-s="1 2" x="732" y="198">đang process 3 giây</text>
+              <text class="sub" data-s="3 4 5" x="732" y="198">kẹt ở chan send mãi</text>
+            </g>
+          </g>
+
+          <g class="ve-at" data-s="4 5">
+            <text class="svg-mono" x="30" y="256">goroutine kẹt giữ trong kho:</text>
+          </g>
+          <g class="ve-at slot-risk" data-s="4 5">
+            <rect x="30" y="270" width="235" height="62" rx="6"/>
+            <text x="147" y="296">stack ≥ 2KB</text>
+            <text x="147" y="320">GC coi là root</text>
+          </g>
+          <g class="ve-at slot-risk" data-s="4 5">
+            <rect x="322" y="270" width="235" height="62" rx="6"/>
+            <text x="440" y="296">payload ~256KB</text>
+            <text x="440" y="320">bắt qua closure</text>
+          </g>
+          <g class="ve-at slot-risk" data-s="4 5">
+            <rect x="615" y="270" width="235" height="62" rx="6"/>
+            <text x="732" y="296">result đã tính</text>
+            <text x="732" y="320">cũng không giải phóng</text>
+          </g>
+          <g class="ve-at slot-risk" data-s="5">
+            <rect x="30" y="360" width="820" height="62" rx="6"/>
+            <text x="440" y="386">2000 RPS × 3% = 60 leak/s × 256KB ≈ 15MB/s</text>
+            <text x="440" y="410">✕ limit 1GiB cạn sau ~1 phút: OOMKilled (minh họa)</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/6">Bước 1 — Handler tạo <code>ch</code> không đệm rồi <code>go func()</code> chạy <code>process(payload)</code>. Goroutine con bắt (capture) biến <code>payload</code> qua closure. Handler vào <code>select</code> chờ hai thứ: nhận từ <code>ch</code> hoặc <code>ctx.Done()</code>.</li>
+          <li data-n="2/6">Bước 2 — <code>process</code> chạy hơi lâu (ví dụ 3 giây, vì downstream chậm). Handler vẫn chờ ở select.</li>
+          <li data-n="3/6">Bước 3 — Quá hạn 2 giây: nhánh <code>ctx.Done()</code> được chọn, handler return lỗi và biến mất. Từ giờ không còn ai sẽ đọc từ <code>ch</code>.</li>
+          <li data-n="4/6">Bước 4 — Giây thứ 3 <code>process</code> xong, goroutine chạy <code>ch &lt;- result</code>. Kênh không đệm yêu cầu có người nhận sẵn mới gửi được. Không có ai nhận nên goroutine chuyển sang trạng thái chờ ở <code>chan send</code> vĩnh viễn (không có timeout nào đánh thức nó).</li>
+          <li data-n="5/6">Bước 5 — Cái bị giữ lại: stack của goroutine (≥ 2KB, có thể lớn hơn), biến <code>payload</code> mà closure bắt (GC coi stack goroutine đang sống là gốc nên payload không bao giờ được thu hồi) và kết quả đã tính xong.</li>
+          <li data-n="6/6">Bước 6 — Lặp lại với mỗi request timeout. Số leak mỗi giây = RPS × tỉ lệ timeout. Bộ nhớ tăng đều tới limit của pod: OOMKilled (exit 137), pod khởi động lại rồi lại leak tiếp. Trước khi chết, GC chạy dày hơn nên CPU và độ trễ đã tệ đi.</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước Q5">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Mũi tên đỏ ở bước 4 là điểm chết: gửi vào kênh mà không ai nhận. Con số 256KB, 3% là minh họa (illustrative).</figcaption>
+    </figure>
+
+    <h3>Tự tay kéo thử: bao lâu thì OOM?</h3>
+    <p>Mô hình: leak mỗi giây = RPS × % timeout. Bộ nhớ rò mỗi giây = leak/s × (payload + ~4KB overhead cho stack, closure, kênh). Thời gian tới OOM = (limit − heap nền) ÷ bộ nhớ rò mỗi giây.</p>
+    <figure id="fig-q5-live">
+      <div id="q5-live-mount"></div>
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 880 230" role="img" aria-label="Thanh bộ nhớ pod: heap nền và phần bị leak sau 1 phút, kèm thời gian tới OOM">
+          <text class="svg-sub" x="20" y="24">Bộ nhớ pod sau 60 giây leak (so với limit)</text>
+          <text id="q5-limit-lbl" class="svg-sub" x="860" y="24" text-anchor="end">limit</text>
+          <rect class="bar-bg" x="20" y="36" width="840" height="40" rx="4"/>
+          <rect id="q5-base" class="bar-base" x="20" y="36" width="80" height="40" rx="2"/>
+          <rect id="q5-leak" class="bar-leak" x="100" y="36" width="300" height="40" rx="2"/>
+          <text id="q5-l1" class="svg-mono" x="20" y="108">...</text>
+          <text id="q5-l2" class="svg-mono" x="20" y="136">...</text>
+          <text id="q5-l3" class="svg-mono" x="20" y="164">...</text>
+          <text id="q5-l4" class="svg-sub" x="20" y="196">...</text>
+          <text id="q5-l5" class="svg-sub" x="20" y="218">Thực tế GC chạy dày hơn khiến CPU và độ trễ xấu đi trước khi OOMKilled.</text>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Mô hình minh họa (illustrative): đặt 2000 RPS, 3%, 256KB, 1024MiB cho ra khoảng 1 phút. Giảm payload hoặc timeout để thấy thời gian sống dài ra.</figcaption>
+    </figure>
+
+    <h3>Ba cách sửa</h3>
+    <div class="ve-table">
+      <table>
+        <thead><tr><th>Cách sửa</th><th>Cơ chế</th><th>Đánh đổi</th></tr></thead>
+        <tbody>
+          <tr><td><b>1. <code>make(chan Result, 1)</code></b></td><td>Có 1 chỗ đặt món xuống bàn. Sender gửi đúng 1 lần nên không bao giờ bị chặn, goroutine thoát, kết quả bị GC cùng kênh.</td><td><span class="chip ok">Sửa 1 ký tự</span> <span class="chip warn">Việc nặng vẫn chạy tới hết</span></td></tr>
+          <tr><td><b>2. Sender <code>select</code> với <code>ctx.Done()</code></b></td><td>Gửi hoặc bỏ cuộc khi ctx hết hạn: goroutine không bao giờ kẹt vô hạn.</td><td><span class="chip ok">An toàn khi nhiều lần gửi</span> thêm code</td></tr>
+          <tr><td><b>3. Truyền <code>ctx</code> vào <code>process</code> + <code>errgroup.WithContext</code></b></td><td>Hủy luôn việc thật (query, HTTP call) khi hết hạn, không chỉ bỏ kết quả.</td><td><span class="chip ok">Tiết kiệm CPU thật</span> <span class="chip warn">Phải sửa chữ ký hàm process</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <details>
+      <summary>Code sửa cho cả ba cách</summary>
+      <pre><code>ch := make(chan Result, 1)
+go func() { ch &lt;- process(payload) }()
+
+go func() {
+    r := process(payload)
+    select {
+    case ch &lt;- r:
+    case &lt;-ctx.Done():
+    }
+}()
+
+g, gctx := errgroup.WithContext(ctx)
+var res Result
+g.Go(func() error {
+    var err error
+    res, err = process(gctx, payload)
+    return err
+})
+if err := g.Wait(); err != nil {
+    return Result{}, err
+}</code></pre>
+    </details>
+    <p>Giới hạn song song (semaphore hoặc <code>errgroup.SetLimit</code>) giúp bộ nhớ có trần ngay cả khi vẫn còn leak do bug khác.</p>
+
+    <div class="interview-box">
+      <span class="chip ok">Chốt hạ phỏng vấn Q5</span>
+      <h3>Trả lời đủ mọi vế</h3>
+      <ul>
+        <li><b>Truy vết:</b> handler tạo unbuffered channel và spawn sender. Khi <code>ctx</code> timeout, handler return. Sender xong việc, gọi <code>ch &lt;- r</code>, không có receiver nên goroutine park ở trạng thái <code>chan send</code> mãi mãi.</li>
+        <li><b>Cái bị giữ:</b> stack (≥ 2KB), biến bắt qua closure (<code>payload</code>), kết quả đã tính. GC coi stack goroutine là root nên không thu hồi được.</li>
+        <li><b>Mô hình:</b> <code>leaked/s = RPS × tỉ lệ timeout</code>; <code>mem/s = leaked/s × (payload + overhead)</code>; <code>TTL tới OOM = (limit − heap nền) / mem/s</code>. Ví dụ minh họa: 2000 RPS × 3% × 256KB ≈ 15MB/s, limit 1GiB hết sau ~1 phút.</li>
+        <li><b>Hệ quả production:</b> GC dày lên, CPU và độ trễ xấu trước, rồi OOMKilled (exit 137), pod restart, lặp lại (CrashLoopBackOff nếu lỗi dai dẳng).</li>
+        <li><b>Sửa:</b> (1) buffered channel cap 1; (2) sender <code>select</code> với <code>ctx.Done()</code>; (3) truyền ctx vào <code>process</code> + <code>errgroup.WithContext</code>; thêm giới hạn song song.</li>
+        <li><b>Trade-off:</b> cap 1 đơn giản nhưng việc thật vẫn chạy hết; truyền ctx đúng nhất nhưng đòi hỏi mọi tầng phía dưới tôn trọng ctx.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="q6">
+    <div class="sec-head">
+      <p class="ve-label caps">Câu hỏi Q6</p>
+      <h2>Async preemption (tín hiệu SIGURG, từ Go 1.14) sửa vấn đề đói của vòng lặp chặt thế nào, và pattern code nào VẪN gây đói P hoặc trì hoãn STW của GC?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip info">Tình huống tại nhà hàng</span>
+      <p>Quản lý hô "<b>cả bếp dừng tay, kiểm kho!</b>" (<a class="ve-term" href="concepts/preemption-stw.html#sec-stw" data-term="stw">STW</a> để chạy GC). Ba đầu bếp dừng ngay. Nhưng một đầu bếp đang <b>cắm đầu thái hành không ngẩng lên</b> (vòng lặp <code>for { x++ }</code> không gọi hàm nào). Thời xưa (trước Go 1.14) quản lý chỉ có cách <b>dán giấy nhắc lên bàn</b>, mà đầu bếp chỉ nhìn bàn khi chuyển món (gọi hàm). Không bao giờ chuyển món thì không bao giờ thấy giấy: cả bếp chờ vô hạn.</p>
+      <p>Từ Go 1.14, sysmon thấy một người làm một món quá <b>10ms</b> thì bấm <b>chuông khẩn <a class="ve-term" href="concepts/preemption-stw.html#sec-sigurg" data-term="sigurg">SIGURG</a></b>: đầu bếp bị ngắt giữa chừng (nếu đang ở chỗ an toàn) rồi nhường quầy. Đó là <a class="ve-term" href="concepts/preemption-stw.html#sec-preempt" data-term="preemption">preemption</a> bất đồng bộ.</p>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip warn">Chìa khóa thị giác Q6</span>
+      <p><b>Trước 1.14: giấy nhắc chỉ đọc khi chuyển món. Từ 1.14: có chuông khẩn kéo đầu bếp ra, nhưng chuông chỉ ngắt được ở chỗ "dừng an toàn".</b></p>
+    </div>
+
+    <figure class="ve-steps" id="fig-q6-preempt">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 880 450" role="img" aria-label="So sánh GC STW với vòng lặp chặt: Go trước 1.14 treo vĩnh viễn, Go từ 1.14 ngắt bằng SIGURG sau 10ms">
+          <rect class="ve-bnd" x="20" y="16" width="840" height="190" rx="6"/>
+          <text class="ve-bnd-t" x="36" y="40">GO ≤ 1.13 · NGẮT KIỂU HỢP TÁC (COOPERATIVE)</text>
+          <rect class="ve-bnd" x="20" y="236" width="840" height="190" rx="6"/>
+          <text class="ve-bnd-t" x="36" y="260">GO ≥ 1.14 · NGẮT BẤT ĐỒNG BỘ (SIGURG)</text>
+
+          <path class="ve-e is-hot" data-s="1 2 3 4" d="M322 106H275"/>
+          <path class="ve-e" data-s="2 3 4" d="M557 106H605"/>
+          <path class="ve-e is-hot" data-s="2 3 4" d="M322 326H275"/>
+          <path class="ve-e" data-s="3 4" d="M557 326H605"/>
+          <circle class="ve-tok" data-s="1" r="6" style="offset-path: path('M322 106H275'); --dur: 900ms"/>
+          <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M322 326H275'); --dur: 900ms"/>
+          <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M557 326H605'); --dur: 900ms"/>
+
+          <g class="ve-n is-key" data-s="0 1 2 3 4">
+            <rect class="sh" x="40" y="64" width="235" height="84" rx="6"/>
+            <text x="157" y="96">G: for { x++ }</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="157" y="122">đang chiếm P1</text>
+              <text class="sub" data-s="1" x="157" y="122">không gọi hàm nào</text>
+              <text class="sub" data-s="2" x="157" y="122">không bao giờ nhìn cờ</text>
+              <text class="sub" data-s="3" x="157" y="122">vẫn quay vòng lặp</text>
+              <text class="sub" data-s="4" x="157" y="122">✕ không chịu nhường</text>
+            </g>
+          </g>
+          <g class="ve-n" data-s="0 1 2 3 4">
+            <rect class="sh" x="322" y="64" width="235" height="84" rx="6"/>
+            <text x="440" y="96">Runtime đòi STW</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="440" y="122">đang rảnh</text>
+              <text class="sub" data-s="1" x="440" y="122">đặt cờ StackPreempt</text>
+              <text class="sub" data-s="2" x="440" y="122">đợi P1 dừng...</text>
+              <text class="sub" data-s="3" x="440" y="122">P2 P3 P4 đã dừng, chờ</text>
+              <text class="sub" data-s="4" x="440" y="122">vẫn chờ P1, GC kẹt</text>
+            </g>
+          </g>
+          <g class="ve-n" data-s="0 1 2 3 4">
+            <rect class="sh" x="605" y="64" width="235" height="84" rx="6"/>
+            <text x="722" y="96">Cả chương trình</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0 1" x="722" y="122">chạy bình thường</text>
+              <text class="sub" data-s="2" x="722" y="122">P khác dừng chờ GC</text>
+              <text class="sub" data-s="3" x="722" y="122">✕ request timeout</text>
+              <text class="sub" data-s="4" x="722" y="122">✕ treo vĩnh viễn</text>
+            </g>
+          </g>
+
+          <g class="ve-n is-key" data-s="0 1 2 3 4">
+            <rect class="sh" x="40" y="284" width="235" height="84" rx="6"/>
+            <text x="157" y="316">G: for { x++ }</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="157" y="342">đang chiếm P1</text>
+              <text class="sub" data-s="1" x="157" y="342">vẫn đang vòng lặp</text>
+              <text class="sub" data-s="2" x="157" y="342">nhận tín hiệu SIGURG</text>
+              <text class="sub" data-s="3" x="157" y="342">lưu thanh ghi, nhường</text>
+              <text class="sub" data-s="4" x="157" y="342">✓ chạy tiếp sau GC</text>
+            </g>
+          </g>
+          <g class="ve-n" data-s="0 1 2 3 4">
+            <rect class="sh" x="322" y="284" width="235" height="84" rx="6"/>
+            <text x="440" y="316">Runtime + sysmon</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="440" y="342">đang rảnh</text>
+              <text class="sub" data-s="1" x="440" y="342">P1 chạy G quá 10ms</text>
+              <text class="sub" data-s="2" x="440" y="342">gửi SIGURG tới thread</text>
+              <text class="sub" data-s="3" x="440" y="342">STW: P1 đã dừng</text>
+              <text class="sub" data-s="4" x="440" y="342">✓ GC xong, mở lại P</text>
+            </g>
+          </g>
+          <g class="ve-n" data-s="0 1 2 3 4">
+            <rect class="sh" x="605" y="284" width="235" height="84" rx="6"/>
+            <text x="722" y="316">Cả chương trình</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0 1" x="722" y="342">chạy bình thường</text>
+              <text class="sub" data-s="2" x="722" y="342">P khác đang chờ</text>
+              <text class="sub" data-s="3" x="722" y="342">dừng ngắn cho GC</text>
+              <text class="sub" data-s="4" x="722" y="342">✓ chạy lại bình thường</text>
+            </g>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/5">Bước 1 — Cả hai bản Go: một goroutine đang chạy vòng lặp chặt <code>for { x++ }</code> trên P1, không gọi hàm nào.</li>
+          <li data-n="2/5">Bước 2 — GC cần STW. Bản cũ: runtime đặt cờ <code>StackPreempt</code> vào goroutine; cờ này chỉ được kiểm tra ở đầu mỗi lời gọi hàm. Bản mới: sysmon để ý P1 chạy cùng một goroutine quá 10ms.</li>
+          <li data-n="3/5">Bước 3 — Bản cũ: vòng lặp không gọi hàm nên không bao giờ đọc cờ, STW chờ mãi. Bản mới: sysmon gửi tín hiệu <code>SIGURG</code> tới thread chạy P1; signal handler chạy chen vào giữa vòng lặp.</li>
+          <li data-n="4/5">Bước 4 — Bản cũ: P2, P3, P4 đã dừng ngoan ngoãn chờ nên cả chương trình đứng yên, request timeout. Bản mới: handler kiểm tra vị trí hiện tại có phải "async safe point" (runtime biết rõ thanh ghi nào chứa con trỏ) thì gọi <code>asyncPreempt</code>, lưu thanh ghi, đưa goroutine về scheduler.</li>
+          <li data-n="5/5">Bước 5 — Bản cũ: treo vĩnh viễn. Bản mới: STW hoàn tất, GC chạy xong, goroutine được xếp lại hàng đợi để chạy tiếp.</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước Q6">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Khác biệt duy nhất: bản mới có một con đường ngắt từ bên ngoài (tín hiệu), bản cũ chỉ chờ goroutine tự kiểm tra cờ.</figcaption>
+    </figure>
+
+    <h3>Những pattern code vẫn gây đói P hoặc làm trễ STW</h3>
+    <p>Async preemption không phải đũa thần. Tín hiệu chỉ ngắt được khi goroutine đang ở điểm an toàn. Bảng dưới cho mỗi pattern: cơ chế (vì sao vẫn kẹt), hệ quả, cách giảm.</p>
+    <div class="ve-table">
+      <table>
+        <thead><tr><th>Pattern</th><th>Vì sao vẫn kẹt (cơ chế)</th><th>Hệ quả</th><th>Giảm rủi ro</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><b>a.</b> Code ở điểm không an toàn: bên trong runtime, đoạn <code>nosplit</code>/unsafe point, hàm assembly dài</td>
+            <td>Signal handler thấy vị trí không có bản đồ con trỏ đáng tin nên từ chối ngắt, thử lại lần sau</td>
+            <td><span class="chip warn">STW trễ thêm</span></td>
+            <td>Tránh assembly dài; chia nhỏ</td>
+          </tr>
+          <tr>
+            <td><b>b.</b> Lời gọi <a class="ve-term" href="concepts/cgo-lockosthread.html#sec-cgo" data-term="cgo">cgo</a>/code C chạy lâu</td>
+            <td>Go không thể ngắt code C. Goroutine trong cgo/syscall được coi như đã ở trạng thái an toàn nên STW không đợi nó, nhưng khi C trả về, goroutine phải dừng lại chờ STW xong</td>
+            <td><span class="chip warn">Thread bị giữ lâu, P có thể bị retake</span></td>
+            <td>Giới hạn thời gian mỗi lần gọi C, chia lô nhỏ</td>
+          </tr>
+          <tr>
+            <td><b>c.</b> Thao tác bộ nhớ khổng lồ không chia nhỏ (memmove/memclr một vùng cỡ GB)</td>
+            <td>Chạy trong một lệnh dài không có điểm an toàn giữa chừng (runtime tự chia nhỏ ở nhiều chỗ để tránh điều này)</td>
+            <td><span class="chip warn">Một P bận dài, STW chờ</span></td>
+            <td>Cấp phát, copy theo khối nhỏ</td>
+          </tr>
+          <tr>
+            <td><b>d.</b> <code>GOMAXPROCS=1</code> + vòng spin chờ cờ (busy-wait) cần goroutine khác chạy</td>
+            <td>Chỉ có 1 P nên goroutine cần thiết không có chỗ chạy; chỉ khi 10ms trôi qua và bị ngắt mới nhường</td>
+            <td><span class="chip warn">Lãng phí ~10ms mỗi lần</span></td>
+            <td>Không busy-wait; dùng channel/sync; nếu bắt buộc dùng <code>runtime.Gosched()</code> có chủ đích</td>
+          </tr>
+          <tr>
+            <td><b>e.</b> Bật <code>GODEBUG=asyncpreemptoff=1</code></td>
+            <td>Tắt hẳn tín hiệu SIGURG, quay lại cooperative</td>
+            <td><span class="chip risk">Vòng lặp chặt lại treo STW</span></td>
+            <td>Chỉ bật khi debug, không để production</td>
+          </tr>
+          <tr>
+            <td><b>f.</b> Thư viện C / syscall không xử lý <code>EINTR</code></td>
+            <td>SIGURG làm syscall đang chặn trả về lỗi <code>EINTR</code> (bị ngắt); code không retry sẽ coi như lỗi thật</td>
+            <td><span class="chip warn">Lỗi lạ sau khi lên Go ≥ 1.14</span></td>
+            <td>Retry khi gặp EINTR, đặt cờ <code>SA_RESTART</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <details>
+      <summary>Code Go: pattern gây đói và cách sửa</summary>
+      <pre><code>for !ready.Load() {
+}
+
+for !ready.Load() {
+    runtime.Gosched()
+}
+
+func crunch(data []byte) {
+    for i := 0; i &lt; len(data); i += 1 &lt;&lt; 20 {
+        end := min(i+1&lt;&lt;20, len(data))
+        process(data[i:end])
+        runtime.Gosched()
+    }
+}</code></pre>
+    </details>
+    <p>Cách quan sát: chạy với <code>GODEBUG=gctrace=1</code> để xem log từng lần GC, và đọc nhóm "pause metrics" của <code>runtime/metrics</code> (độ dài thời gian dừng toàn bộ chương trình).</p>
+
+    <div class="interview-box">
+      <span class="chip ok">Chốt hạ phỏng vấn Q6</span>
+      <h3>Trả lời đủ mọi vế</h3>
+      <ul>
+        <li><b>Trước Go 1.14 (cooperative):</b> compiler chèn kiểm tra stack ở đầu hàm; để preempt, runtime đặt <code>stackguard0 = StackPreempt</code>, chỉ goroutine gọi hàm mới thấy. Vòng lặp chặt không gọi hàm chiếm P mãi, GC cần STW nên các P khác dừng chờ: cả chương trình treo.</li>
+        <li><b>Go 1.14+ (async preemption):</b> sysmon phát hiện G chạy quá 10ms (<code>forcePreemptNS</code>) gọi <code>preemptone</code>, gửi <code>SIGURG</code> tới thread. Signal handler kiểm tra G có ở async safe point (có stack map và mô tả được thanh ghi) rồi chèn lời gọi <code>asyncPreempt</code>: lưu thanh ghi, trả G về scheduler.</li>
+        <li><b>Vẫn có thể đói/trễ:</b> (a) vùng không an toàn (runtime, nosplit, asm); (b) cgo/C chạy lâu; (c) thao tác bộ nhớ lớn không chia nhỏ; (d) GOMAXPROCS=1 với busy-wait; (e) <code>asyncpreemptoff=1</code>; (f) thư viện không xử lý <code>EINTR</code> do SIGURG.</li>
+        <li><b>Giảm rủi ro:</b> chia nhỏ vòng lặp nặng, <code>runtime.Gosched()</code> có chủ đích, tránh busy-wait, dùng channel/sync; đo bằng <code>GODEBUG=gctrace=1</code> và pause metrics của <code>runtime/metrics</code>.</li>
+        <li><b>Trade-off:</b> async preemption đổi lấy tính công bằng và STW ngắn bằng độ phức tạp runtime (safe point) và rủi ro tương thích (EINTR).</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="q7">
+    <div class="sec-head">
+      <p class="ve-label caps">Câu hỏi Q7</p>
+      <h2>AI coding agent hay sinh ra những bug vòng đời goroutine nào, và bắt chúng ở CI cũng như production bằng cách nào (goleak, pprof, ...)?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip info">Tình huống tại nhà hàng</span>
+      <p>Bạn thuê một trợ lý rất nhanh tay: gặp việc gì cũng "<b>phát thêm một tờ phiếu cho một đầu bếp</b>" (<code>go func()</code>). Món ra ngon trong buổi thử. Nhưng trợ lý quên hỏi 3 câu: <b>Ai bảo đầu bếp dừng? Khi nào? Ai đứng chờ món?</b> Cuối ngày, bếp đầy người đứng chờ mãi. Đó là bug vòng đời (lifecycle).</p>
+      <p>AI hay mắc vì code sinh ra <b>chạy được trên happy path</b>, ưu tiên <code>go</code> cho "nhanh hơn", và thiếu mô hình về điều kiện dừng.</p>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip warn">Chìa khóa thị giác Q7</span>
+      <p><b>Mỗi <code>go</code> phải trả lời 3 câu: ai dừng nó, khi nào dừng, ai chờ nó.</b> Bắt sớm ở CI bằng test; bắt muộn ở prod bằng đường cong số goroutine và ảnh chụp stack.</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-q7-pipeline">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 900 330" role="img" aria-label="Quy trình từ AI sinh code, CI bắt bằng goleak, nếu lọt lên prod thì thấy go_goroutines tăng, chẩn đoán bằng pprof rồi sửa">
+          <path class="ve-e" data-s="0 1 2 3 4 5" d="M200 95H240"/>
+          <path class="ve-e" data-s="0 1 2 3 4 5" d="M430 95H470"/>
+          <path class="ve-e" data-s="0 1 2 3 4 5" d="M660 95H700"/>
+          <circle class="ve-tok" data-s="1" r="6" style="offset-path: path('M200 95H240'); --dur: 800ms"/>
+          <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M430 95H470'); --dur: 800ms"/>
+          <circle class="ve-tok" data-s="4" r="6" style="offset-path: path('M660 95H700'); --dur: 800ms"/>
+
+          <g class="ve-n" data-s="0 1 2 3 4 5">
+            <rect class="sh" x="10" y="40" width="190" height="110" rx="6"/>
+            <text x="105" y="76">1. AI sinh code</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="105" y="106">go func() mọi nơi</text>
+              <text class="sub" data-s="1 2 3 4" x="105" y="106">happy path: PASS</text>
+              <text class="sub" data-s="5" x="105" y="106">đã thêm ctx, close</text>
+            </g>
+          </g>
+          <g class="ve-n is-key" data-s="0 1 2 3 4 5">
+            <rect class="sh" x="240" y="40" width="190" height="110" rx="6"/>
+            <text x="335" y="76">2. CI / test</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0 1" x="335" y="106">chưa có goleak</text>
+              <text class="sub" data-s="2" x="335" y="106">goleak: ✕ có leak</text>
+              <text class="sub" data-s="3 4" x="335" y="106">không có goleak</text>
+              <text class="sub" data-s="5" x="335" y="106">goleak: ✓ sạch</text>
+            </g>
+          </g>
+          <g class="ve-n" data-s="0 1 2 3 4 5">
+            <rect class="sh" x="470" y="40" width="190" height="110" rx="6"/>
+            <text x="565" y="76">3. Production</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0 1 2 5" x="565" y="106">chạy bình thường</text>
+              <text class="sub" data-s="3" x="565" y="106">số goroutine tăng</text>
+              <text class="sub" data-s="4" x="565" y="106">alert: tăng đều</text>
+            </g>
+          </g>
+          <g class="ve-n" data-s="0 1 2 3 4 5">
+            <rect class="sh" x="700" y="40" width="190" height="110" rx="6"/>
+            <text x="795" y="76">4. Chẩn đoán</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0 1 2 3 5" x="795" y="106">chưa cần</text>
+              <text class="sub" data-s="4" x="795" y="106">pprof + diff</text>
+            </g>
+          </g>
+
+          <g class="ve-at slot-ok" data-s="2">
+            <rect x="240" y="190" width="190" height="90" rx="6"/>
+            <text x="335" y="224">Fail ngay tại CI</text>
+            <text x="335" y="250">rẻ nhất để sửa</text>
+          </g>
+          <g class="ve-at slot-warn" data-s="3">
+            <rect x="470" y="190" width="190" height="90" rx="6"/>
+            <text x="565" y="224">go_goroutines</text>
+            <text x="565" y="250">tăng, không về</text>
+          </g>
+          <g class="ve-at slot-ok" data-s="4">
+            <rect x="700" y="190" width="190" height="90" rx="6"/>
+            <text x="795" y="224">5000 × chan send</text>
+            <text x="795" y="250">cùng 1 dòng code</text>
+          </g>
+          <g class="ve-at slot-ok" data-s="5">
+            <rect x="240" y="190" width="190" height="90" rx="6"/>
+            <text x="335" y="224">Thêm test hồi quy</text>
+            <text x="335" y="250">cho bug vừa sửa</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/6">Bước 1 — Trợ lý AI viết code dùng <code>go func()</code> khắp nơi, chưa có điều kiện dừng nào được nghĩ tới.</li>
+          <li data-n="2/6">Bước 2 — Test happy path chạy tốt (PASS) vì request nào cũng xong trước khi timeout. Chưa có công cụ nào kiểm tra "sau test còn goroutine sống không".</li>
+          <li data-n="3/6">Bước 3 — Cách rẻ nhất: CI có <code>goleak.VerifyTestMain</code>. Sau khi test chạy xong, goleak liệt kê goroutine còn sống; thấy goroutine kẹt ở <code>chan send</code> là fail ngay, chỉ ra luôn dòng code.</li>
+          <li data-n="4/6">Bước 4 — Nếu CI không có goleak, bug lọt lên prod. Mỗi request timeout để lại một goroutine nên metric <code>go_goroutines</code> tăng đều và không bao giờ về lại mức cũ.</li>
+          <li data-n="5/6">Bước 5 — Chẩn đoán: chụp <code>/debug/pprof/goroutine</code> hai lần cách nhau vài phút rồi so sánh (diff). Nhóm goroutine theo stack sẽ thấy vài nghìn goroutine cùng kẹt ở một dòng, ví dụ <code>chan send</code>. Số 5000 là minh họa.</li>
+          <li data-n="6/6">Bước 6 — Sửa bug (thêm ctx, close, cap 1...). Rồi thêm test hồi quy chạy dưới goleak để bug này không quay lại.</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước Q7">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Cùng một bug, hai điểm chặn: CI (rẻ, nhanh) và production (đắt, chậm). Mục tiêu là chặn ở CI.</figcaption>
+    </figure>
+
+    <h3>Bảng 7 bug hay gặp: dấu hiệu và nơi bắt</h3>
+    <div class="ve-table">
+      <table>
+        <thead><tr><th>Bug AI hay sinh</th><th>Hệ quả cụ thể</th><th>Bắt ở CI</th><th>Bắt ở prod</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><b>1.</b> <code>go func(){ for { ... } }()</code> không có điều kiện thoát, không nghe <code>ctx.Done()</code></td>
+            <td>Goroutine chạy mãi, giữ bộ nhớ; sau shutdown vẫn sống</td>
+            <td><span class="chip ok">goleak</span> <span class="chip ok">review</span></td>
+            <td><span class="chip warn">go_goroutines</span> <span class="chip warn">pprof</span></td>
+          </tr>
+          <tr>
+            <td><b>2.</b> Gửi vào unbuffered chan sau khi receiver đã timeout (Q5)</td>
+            <td>Kẹt ở <code>chan send</code>, rò stack và payload</td>
+            <td><span class="chip ok">goleak</span></td>
+            <td><span class="chip warn">pprof diff</span> <span class="chip warn">OOM</span></td>
+          </tr>
+          <tr>
+            <td><b>3.</b> <code>wg.Add</code> gọi BÊN TRONG goroutine, hoặc quên <code>defer wg.Done()</code></td>
+            <td><code>wg.Wait</code> trả về sớm (Add chưa chạy) hoặc treo mãi; có thể panic "negative counter"</td>
+            <td><span class="chip ok">go test -race</span> <span class="chip ok">-timeout</span></td>
+            <td><span class="chip warn">semacquire trong pprof</span></td>
+          </tr>
+          <tr>
+            <td><b>4.</b> <code>time.After</code> trong vòng lặp, quên <code>ticker.Stop()</code></td>
+            <td>Mỗi vòng lặp tạo một timer chưa dừng tới khi hết hạn: tăng bộ nhớ, ticker rò</td>
+            <td><span class="chip ok">goleak</span> <span class="chip ok">golangci-lint</span></td>
+            <td><span class="chip warn">heap profile</span></td>
+          </tr>
+          <tr>
+            <td><b>5.</b> <code>for v := range ch</code> mà không ai <code>close(ch)</code></td>
+            <td>Consumer kẹt ở <code>chan receive</code> mãi</td>
+            <td><span class="chip ok">goleak</span></td>
+            <td><span class="chip warn">pprof: chan receive</span></td>
+          </tr>
+          <tr>
+            <td><b>6.</b> Không đóng <code>resp.Body</code></td>
+            <td>Kết nối HTTP không trả về pool, goroutine readLoop/writeLoop của <code>http.Transport</code> kẹt, fd tăng</td>
+            <td><span class="chip ok">bodyclose</span> <span class="chip ok">goleak</span></td>
+            <td><span class="chip warn">goroutine ở readLoop</span></td>
+          </tr>
+          <tr>
+            <td><b>7.</b> Fire-and-forget <code>go</code> mỗi request, không giới hạn, không recover panic</td>
+            <td>Tải tăng thì goroutine tăng không trần (OOM); panic trong goroutine con làm sập cả process</td>
+            <td><span class="chip ok">review checklist</span> <span class="chip ok">test tải</span></td>
+            <td><span class="chip warn">go_goroutines</span> <span class="chip risk">crash loop</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Còn các bug khác cùng họ: dùng <code>r.Context()</code> trong goroutine chạy sau khi response đã gửi (ctx bị hủy), hoặc ngược lại dùng <code>context.Background()</code> mất khả năng hủy (Go 1.21 có <code>context.WithoutCancel</code> để tách có chủ ý); giữ mutex khi gửi channel dẫn tới deadlock; bắt biến vòng lặp ở Go trước 1.22 (bản 1.22 trở lên mỗi vòng có biến riêng); ghi map đồng thời.</p>
+
+    <h3>Code lỗi và code sửa (bấm để mở)</h3>
+    <details>
+      <summary>Bug 1: vòng lặp không có lối thoát</summary>
+      <div class="pair">
+        <div><h4>Lỗi</h4><pre><code>go func() {
+    for {
+        poll()
+    }
+}()</code></pre></div>
+        <div><h4>Sửa</h4><pre><code>go func() {
+    t := time.NewTicker(time.Second)
+    defer t.Stop()
+    for {
+        select {
+        case &lt;-ctx.Done():
+            return
+        case &lt;-t.C:
+            poll()
+        }
+    }
+}()</code></pre></div>
+      </div>
+    </details>
+    <details>
+      <summary>Bug 3: wg.Add nằm trong goroutine</summary>
+      <div class="pair">
+        <div><h4>Lỗi</h4><pre><code>var wg sync.WaitGroup
+for _, j := range jobs {
+    go func() {
+        wg.Add(1)
+        defer wg.Done()
+        run(j)
+    }()
+}
+wg.Wait()</code></pre></div>
+        <div><h4>Sửa</h4><pre><code>var wg sync.WaitGroup
+for _, j := range jobs {
+    wg.Add(1)
+    go func() {
+        defer wg.Done()
+        run(j)
+    }()
+}
+wg.Wait()</code></pre></div>
+      </div>
+    </details>
+    <details>
+      <summary>Bug 4 + 5: time.After trong vòng lặp, range ch không close</summary>
+      <div class="pair">
+        <div><h4>Lỗi</h4><pre><code>for {
+    select {
+    case v := &lt;-in:
+        use(v)
+    case &lt;-time.After(time.Second):
+        flush()
+    }
+}
+
+for v := range out {
+    use(v)
+}</code></pre></div>
+        <div><h4>Sửa</h4><pre><code>t := time.NewTimer(time.Second)
+defer t.Stop()
+for {
+    select {
+    case v := &lt;-in:
+        use(v)
+        t.Reset(time.Second)
+    case &lt;-t.C:
+        flush()
+        t.Reset(time.Second)
+    }
+}
+
+go func() {
+    defer close(out)
+    produce(out)
+}()</code></pre></div>
+      </div>
+    </details>
+    <details>
+      <summary>Bug 6 + 7: resp.Body và goroutine fire-and-forget</summary>
+      <div class="pair">
+        <div><h4>Lỗi</h4><pre><code>resp, err := http.Get(url)
+if err != nil {
+    return err
+}
+data, _ := io.ReadAll(resp.Body)
+
+go notify(user)</code></pre></div>
+        <div><h4>Sửa</h4><pre><code>resp, err := http.Get(url)
+if err != nil {
+    return err
+}
+defer resp.Body.Close()
+data, err := io.ReadAll(resp.Body)
+
+sem &lt;- struct{}{}
+go func() {
+    defer func() { &lt;-sem }()
+    defer func() {
+        if r := recover(); r != nil {
+            log.Printf("panic: %v", r)
+        }
+    }()
+    notify(user)
+}()</code></pre></div>
+      </div>
+    </details>
+    <details>
+      <summary>Cách cài goleak vào CI</summary>
+      <pre><code>func TestMain(m *testing.M) {
+    goleak.VerifyTestMain(m)
+}
+
+func TestHandle(t *testing.T) {
+    defer goleak.VerifyNone(t)
+    run(t)
+}</code></pre>
+    </details>
+
+    <h3>Hộp đồ nghề phát hiện</h3>
+    <div class="ve-table">
+      <table>
+        <thead><tr><th>Công cụ</th><th>Làm gì</th><th>Tầng</th></tr></thead>
+        <tbody>
+          <tr><td><a class="ve-term" href="concepts/channel-leak.html#sec-goleak" data-term="goleak">goleak</a></td><td>Sau test, liệt kê goroutine còn sống ngoài danh sách chấp nhận; fail kèm stack</td><td><span class="chip ok">CI</span></td></tr>
+          <tr><td><code>go test -race</code>, <code>-timeout</code></td><td>Bắt data race; test treo thì bị cắt và in stack mọi goroutine</td><td><span class="chip ok">CI</span></td></tr>
+          <tr><td><code>go vet</code> (lostcancel, copylocks), golangci-lint (bodyclose, contextcheck, noctx)</td><td>Phân tích tĩnh các lỗi ctx, copy lock, quên đóng body</td><td><span class="chip ok">CI</span></td></tr>
+          <tr><td><code>testing/synctest</code></td><td>Chạy test thời gian và goroutine một cách tất định, đồng hồ giả. Thử nghiệm ở Go 1.24, chính thức từ Go 1.25</td><td><span class="chip ok">CI</span></td></tr>
+          <tr><td>Metric <code>go_goroutines</code> (Prometheus), <code>runtime.NumGoroutine()</code></td><td>Đường cong số goroutine: tăng đều mà không về là dấu hiệu leak</td><td><span class="chip warn">Prod</span></td></tr>
+          <tr><td><a class="ve-term" href="concepts/channel-leak.html#sec-pprof" data-term="pprof">pprof</a>: <code>/debug/pprof/goroutine?debug=2</code></td><td>Dump stack mọi goroutine, gom theo stack. Chỉ mở nội bộ, không phơi ra internet</td><td><span class="chip warn">Prod</span></td></tr>
+          <tr><td><code>go tool pprof -base old.pb.gz new.pb.gz</code></td><td>Chụp hai lần rồi so sánh: chỉ hiện phần tăng thêm</td><td><span class="chip warn">Prod</span></td></tr>
+          <tr><td><code>go tool trace</code>, cảnh báo RSS/OOM</td><td>Xem dòng thời gian goroutine; cảnh báo bộ nhớ tăng</td><td><span class="chip warn">Prod</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="interview-box">
+      <span class="chip ok">Chốt hạ phỏng vấn Q7</span>
+      <h3>Trả lời đủ mọi vế</h3>
+      <ul>
+        <li><b>Họ bug:</b> thiếu điều kiện dừng và thiếu chủ sở hữu vòng đời: vòng lặp không nghe <code>ctx.Done()</code>; gửi vào unbuffered chan sau timeout; <code>wg.Add</code> trong goroutine hoặc quên <code>Done</code>; <code>time.After</code>/ticker không dừng; <code>range ch</code> không <code>close</code>; không đóng <code>resp.Body</code>; fire-and-forget không giới hạn và không <code>recover</code>; nhầm ctx của request với <code>Background</code>.</li>
+        <li><b>Vì sao AI hay mắc:</b> sinh code chạy được ở happy path, ưu tiên <code>go</code> cho "nhanh", thiếu mô hình vòng đời và điều kiện dừng.</li>
+        <li><b>CI:</b> <code>goleak.VerifyTestMain</code>/<code>VerifyNone</code>, <code>go test -race -timeout</code>, <code>go vet</code>, golangci-lint (bodyclose, contextcheck, noctx), <code>testing/synctest</code> cho test tất định; review checklist "mỗi <code>go</code>: ai dừng, khi nào, ai chờ".</li>
+        <li><b>Prod:</b> metric <code>go_goroutines</code> tăng đều; <code>/debug/pprof/goroutine?debug=2</code> (chỉ nội bộ); chụp 2 lần rồi <code>go tool pprof -base</code>; gom theo stack (<code>chan send</code>, <code>chan receive</code>, <code>select</code>, <code>semacquire</code>); <code>runtime.NumGoroutine()</code>; <code>go tool trace</code>; cảnh báo OOM/RSS.</li>
+        <li><b>Trade-off:</b> goleak bắt sớm và rẻ nhưng chỉ thấy đường code mà test chạm tới; giám sát prod thấy thực tế nhưng phát hiện muộn và tốn công điều tra.</li>
+      </ul>
+    </div>
+  </section>
+</main>
+<script src="assets/glossary.js"></script>
+<script>
+(function () {
+  function fmtTime(s) {
+    if (!isFinite(s)) return "không bao giờ";
+    if (s < 90) return Math.round(s) + " giây";
+    if (s < 5400) return (s / 60).toFixed(1) + " phút";
+    return (s / 3600).toFixed(1) + " giờ";
+  }
+
+  function q4Model(s) {
+    var busy = Math.max(1, Math.min(s.procs, s.load));
+    var quotaMs = s.quota * 100;
+    var run = Math.min(100, quotaMs / busy);
+    return { busy: busy, quotaMs: quotaMs, run: run, thr: 100 - run };
+  }
+
+  var m4 = document.getElementById("q4-live-mount");
+  if (m4) {
+    m4.innerHTML =
+      '<div class="live-controls">' +
+        '<label>1. Quota CPU của pod (limits.cpu) <span class="val-readout" id="q4-v-quota"></span>' +
+          '<input id="q4-in-quota" type="range" min="0.5" max="16" step="0.5" value="2"></label>' +
+        '<label>2. GOMAXPROCS (số P) <span class="val-readout" id="q4-v-procs"></span>' +
+          '<input id="q4-in-procs" type="range" min="1" max="64" step="1" value="64"></label>' +
+        '<label>3. Tải: số goroutine muốn chạy CPU cùng lúc <span class="val-readout" id="q4-v-load"></span>' +
+          '<input id="q4-in-load" type="range" min="1" max="128" step="1" value="64"></label>' +
+      '</div>';
+    var iq = document.getElementById("q4-in-quota");
+    var ip = document.getElementById("q4-in-procs");
+    var il = document.getElementById("q4-in-load");
+    var upd4 = function () {
+      var s = { quota: Number(iq.value), procs: Number(ip.value), load: Number(il.value) };
+      var r = q4Model(s);
+      document.getElementById("q4-v-quota").textContent = s.quota + " core";
+      document.getElementById("q4-v-procs").textContent = s.procs + " P";
+      document.getElementById("q4-v-load").textContent = s.load + " goroutine";
+      var runW = Math.max(2, Math.round(840 * r.run / 100));
+      if (r.thr <= 0) runW = 840;
+      document.getElementById("q4-run").setAttribute("width", runW);
+      document.getElementById("q4-thr").setAttribute("x", 20 + runW);
+      document.getElementById("q4-thr").setAttribute("width", Math.max(0, 840 - runW));
+      document.getElementById("q4-l1").textContent = "Chạy trước khi hết quota: " + r.run.toFixed(1) + " ms";
+      document.getElementById("q4-l2").textContent = "Bị throttle trong chu kỳ 100 ms: " + r.thr.toFixed(1) + " ms";
+      var verdict;
+      if (r.thr <= 0.05) verdict = "✓ Không chạm trần quota: không bị khóa.";
+      else if (r.thr < 20) verdict = "Hơi bị khóa: độ trễ đuôi cộng thêm tới ~" + r.thr.toFixed(0) + " ms.";
+      else verdict = "✕ Bị khóa nặng: request gặp lúc khóa chờ tới ~" + r.thr.toFixed(0) + " ms.";
+      document.getElementById("q4-l3").textContent = verdict;
+      document.getElementById("q4-l4").textContent = r.busy + " P bận đốt " + r.busy + " ms CPU mỗi 1 ms; quota " + r.quotaMs + " ms mỗi chu kỳ (minh họa).";
+    };
+    iq.addEventListener("input", upd4);
+    ip.addEventListener("input", upd4);
+    il.addEventListener("input", upd4);
+    upd4();
+  }
+
+  var m5 = document.getElementById("q5-live-mount");
+  if (m5) {
+    m5.innerHTML =
+      '<div class="live-controls">' +
+        '<label>1. RPS (request mỗi giây) <span class="val-readout" id="q5-v-rps"></span>' +
+          '<input id="q5-in-rps" type="range" min="100" max="10000" step="100" value="2000"></label>' +
+        '<label>2. Tỉ lệ timeout <span class="val-readout" id="q5-v-to"></span>' +
+          '<input id="q5-in-to" type="range" min="0.1" max="10" step="0.1" value="3"></label>' +
+        '<label>3. Kích thước payload <span class="val-readout" id="q5-v-pl"></span>' +
+          '<input id="q5-in-pl" type="range" min="1" max="1024" step="1" value="256"></label>' +
+        '<label>4. Memory limit của pod <span class="val-readout" id="q5-v-lim"></span>' +
+          '<input id="q5-in-lim" type="range" min="256" max="8192" step="128" value="1024"></label>' +
+      '</div>';
+    var a = document.getElementById("q5-in-rps");
+    var b = document.getElementById("q5-in-to");
+    var c = document.getElementById("q5-in-pl");
+    var d = document.getElementById("q5-in-lim");
+    var baseMiB = 100;
+    var upd5 = function () {
+      var rps = Number(a.value), to = Number(b.value), pl = Number(c.value), lim = Number(d.value);
+      var leakPerS = rps * to / 100;
+      var mibPerS = leakPerS * (pl + 4) / 1024;
+      var avail = lim - baseMiB;
+      var t = mibPerS > 0 ? avail / mibPerS : Infinity;
+      document.getElementById("q5-v-rps").textContent = rps + " RPS";
+      document.getElementById("q5-v-to").textContent = to.toFixed(1) + " %";
+      document.getElementById("q5-v-pl").textContent = pl + " KB";
+      document.getElementById("q5-v-lim").textContent = lim + " MiB";
+      document.getElementById("q5-limit-lbl").textContent = "limit " + lim + " MiB";
+      var leaked60 = Math.min(avail, mibPerS * 60);
+      var baseW = Math.max(2, 840 * baseMiB / lim);
+      var leakW = Math.max(0, Math.min(840 - baseW, 840 * leaked60 / lim));
+      document.getElementById("q5-base").setAttribute("width", baseW);
+      document.getElementById("q5-leak").setAttribute("x", 20 + baseW);
+      document.getElementById("q5-leak").setAttribute("width", leakW);
+      document.getElementById("q5-l1").textContent = "Leak: " + leakPerS.toFixed(1) + " goroutine/giây";
+      document.getElementById("q5-l2").textContent = "Bộ nhớ rò: " + mibPerS.toFixed(1) + " MiB/giây";
+      document.getElementById("q5-l3").textContent = "✕ Tới OOM sau: " + fmtTime(t);
+      var cnt = isFinite(t) ? Math.round(leakPerS * t) : 0;
+      document.getElementById("q5-l4").textContent = "Heap nền giả định " + baseMiB + " MiB; lúc OOM khoảng " + cnt.toLocaleString("en-US") + " goroutine kẹt (minh họa).";
+    };
+    a.addEventListener("input", upd5);
+    b.addEventListener("input", upd5);
+    c.addEventListener("input", upd5);
+    d.addEventListener("input", upd5);
+    upd5();
+  }
+})();
+</script>
+</body>
+</html>

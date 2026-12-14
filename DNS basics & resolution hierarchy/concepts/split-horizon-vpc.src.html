@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 5 · Mạng nội bộ VPC, Split-Horizon DNS và Private MagicDNS</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 860px; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="Các trang phụ giải thích thuật ngữ">
+    <a href="dns-ip-ttl.html">1. DNS &amp; TTL</a>
+    <a href="isp-stub-firewall.html">2. Stub, ISP &amp; Firewall</a>
+    <a href="bgp-anycast.html">3. BGP &amp; Anycast</a>
+    <a href="zone-apex-records.html">4. Zone Apex &amp; CNAME</a>
+    <a href="split-horizon-vpc.html" aria-current="page">5. VPC &amp; Split-Horizon</a>
+    <a href="tcp-pool-k8s-pod.html">6. TCP Pool &amp; K8s Pod</a>
+    <a href="udp53-doh-dot-dnssec.html">7. UDP/53, DoH &amp; DNSSEC</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-vpc">
+    <p class="eyebrow">Trang phụ nền tảng 5 / 7 · Quầy bán hàng ngoài phố vs Khu bếp nội bộ</p>
+    <h1>VPC là <span class="num">khu bếp khóa thẻ từ</span> dùng số phòng nội bộ; đừng dán sơ đồ két sắt trong bếp ra bảng tin ngoài phố</h1>
+    <p class="lead">Trong một công ty, chỉ có quầy đón khách mới mở ra Internet, còn hàng chục máy chủ thu ngân và cơ sở dữ liệu nằm sâu trong mạng riêng <b>VPC</b> (dùng dải số nhà nội bộ như <code>10.24.x.x</code>).</p>
+  </header>
+
+  <div class="story-banner" id="sec-split">
+    <span class="chip info">Ba cách đặt tên cho các phòng ban trong Khu bếp nội bộ</span>
+    <p>1. <b>Đăng lên Public DNS (Nguy hiểm):</b> Ghi thẳng <code>ketsat.trasuangon.vn → Phòng 10.24.3.15</code> lên danh bạ ngoài phố. Kẻ trộm không mở được cửa bếp ngay, nhưng đọc danh bạ là biết rõ công ty bạn có mấy két sắt, đặt ở phòng nào để bày mưu lừa nhân viên!<br>
+    2. <b><a class="ve-term" href="split-horizon-vpc.html#sec-split" data-term="split-horizon">Split-Horizon DNS</a> (Một tên, hai mặt):</b> Làm 2 cuốn sổ trùng tên <code>trasuangon.vn</code>. Ai đứng ngoài đường hỏi <code>ketsat.trasuangon.vn</code> thì báo <i>"Không tồn tại!"</i>; ai đứng trong bếp (<a class="ve-term" href="split-horizon-vpc.html#sec-vpc" data-term="vpc">VPC</a>) hỏi thì chỉ vào <code>10.24.3.15</code>. Nghe khéo léo nhưng khi nhân viên ngồi nhà bật VPN bị chập chờn, laptop hỏi nhầm sổ ngoài phố và báo lỗi cực kỳ khó hiểu!<br>
+    3. <b><a class="ve-term" href="split-horizon-vpc.html#sec-magic" data-term="magicdns">Private MagicDNS / Đuôi riêng</a> (Khuyên dùng):</b> Đặt hẳn đuôi nội bộ riêng như <code>ketsat.noibo.local</code> hoặc <code>ketsat.tailnet.ts.net</code> — nhìn vào biết ngay là đồ trong bếp, không bao giờ nhầm với biển hiệu ngoài phố!</p>
+  </div>
+
+  <figure class="ve-steps" id="fig-split-story">
+    <div class="frame">
+      <svg class="ve-svg" viewBox="0 0 920 330" role="img" aria-label="So sánh Public DNS, Split-Horizon DNS và Private MagicDNS giữa ngoài phố và trong bếp VPC">
+        <rect class="ve-bnd" x="20" y="20" width="420" height="285" rx="6"/>
+        <text class="ve-bnd-t" x="36" y="44">NGOÀI PHỐ · INTERNET CÔNG CỘNG</text>
+
+        <rect class="ve-bnd" x="475" y="20" width="425" height="285" rx="6"/>
+        <text class="ve-bnd-t" x="491" y="44">KHU BẾP KHÓA THẺ TỪ · MẠNG NỘI BỘ VPC</text>
+
+        <path class="ve-e is-hot" data-s="1" d="M200 120H225"/>
+        <path class="ve-e is-hot" data-s="2" d="M510 235H325V165"/>
+        <path class="ve-e" data-s="3" d="M687 195V162"/>
+
+        <circle class="ve-tok" data-s="1" r="6" style="offset-path: path('M117 120H325'); --dur: 900ms"/>
+        <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M580 235H325V165'); --dur: 1200ms"/>
+        <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M687 195V120'); --dur: 900ms"/>
+
+        <g class="ve-n" data-s="0 1">
+          <rect class="sh" x="35" y="76" width="165" height="88" rx="6"/>
+          <text x="117" y="110">Kẻ dò quét</text>
+          <text class="sub" x="117" y="136">Ngoài Internet</text>
+        </g>
+
+        <g class="ve-n" data-s="0 1 2">
+          <rect class="sh" x="225" y="76" width="200" height="88" rx="6"/>
+          <text x="325" y="110">Sổ DNS Ngoài phố</text>
+          <g class="ve-vals">
+            <text class="sub" data-s="0" x="325" y="136">trasuangon.vn</text>
+            <text class="sub" data-s="1" x="325" y="136">✕ Lộ IP 10.24.3.15</text>
+            <text class="sub" data-s="2" x="325" y="136">Trả về: Không có!</text>
+          </g>
+        </g>
+
+        <g class="ve-n" data-s="0 3">
+          <rect class="sh" x="510" y="74" width="355" height="88" rx="6"/>
+          <text x="687" y="108">Sổ Bộ Đàm Riêng Trong Bếp</text>
+          <g class="ve-vals">
+            <text class="sub" data-s="0" x="687" y="136">VPC DNS / Tailscale MagicDNS</text>
+            <text class="sub" data-s="3" x="687" y="136">✓ Đuôi riêng: ketsat.tailnet.ts.net</text>
+          </g>
+        </g>
+
+        <g class="ve-n is-key" data-s="0 2 3" id="sec-magic">
+          <rect class="sh" x="510" y="195" width="355" height="88" rx="6"/>
+          <text x="687" y="229">Nhân viên / Máy chủ Go nội bộ</text>
+          <g class="ve-vals">
+            <text class="sub" data-s="0" x="687" y="255">Cần gọi Két Thu Ngân 10.24.3.15</text>
+            <text class="sub" data-s="2" x="687" y="255">✕ Split-Horizon lỗi khi rò VPN!</text>
+            <text class="sub" data-s="3" x="687" y="255">✓ Gọi đuôi riêng: An toàn &amp; Rõ ràng</text>
+          </g>
+        </g>
+      </svg>
+    </div>
+    <div class="ve-player">
+      <ol class="ve-cap">
+        <li data-n="1/3">Rủi ro 1 — Dùng Public DNS cho máy nội bộ: Kẻ xấu dễ dàng quét sạch danh sách tên máy chủ nội bộ (như billing-db, ketsat-prod) và dải số IP 10.24.x.x của công ty.</li>
+        <li data-n="2/3">Rủi ro 2 — Bẫy vận hành của Split-Horizon trùng tên: Vì cả trong lẫn ngoài đều dùng chung tên trasuangon.vn, chỉ cần cấu hình VPN trên laptop lệch một chút là máy hỏi nhầm sổ ngoài phố và bị chặn đứng.</li>
+        <li data-n="3/3">Giải pháp tối ưu — Tách hẳn tên miền riêng cho khu bếp (*.internal hoặc *.ts.net): Ngoài phố hoàn toàn không biết sự tồn tại của đuôi tên này, còn bên trong gọi nhau rõ ràng, không bao giờ sợ nhầm sổ!</li>
+      </ol>
+      <button data-go="-1" aria-label="Bước trước">←</button>
+      <button data-play>Play</button>
+      <input type="range" min="0" value="0" aria-label="Bước">
+      <button data-go="1" aria-label="Bước tiếp">→</button>
+    </div>
+    <figcaption><span class="fig-n"></span>Đặt tên miền nội bộ bằng một hậu tố riêng biệt vừa bảo mật tuyệt đối sơ đồ mạng, vừa tiết kiệm hàng chục giờ sửa lỗi VPN.</figcaption>
+  </figure>
+</main>
+<script src="../assets/glossary.js"></script>
+</body>
+</html>

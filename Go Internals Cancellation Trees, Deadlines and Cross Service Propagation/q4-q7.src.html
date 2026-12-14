@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Phần 2 · Go Context Thực Chiến Q4–Q7: HTTP 202 WithoutCancel, Struct Key, Timer Leak &amp; Bug AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .vkey-box {
+    background: var(--surface);
+    border: 1.5px solid var(--border-bright);
+    border-radius: var(--r-2);
+    padding: var(--s-4);
+    margin: var(--s-4) 0;
+  }
+  .vkey-box p { margin: var(--s-2) 0 0 0; max-width: 72ch; }
+  .interview-box {
+    background: var(--surface);
+    border: 1.5px solid var(--accent);
+    border-radius: var(--r-2);
+    padding: var(--s-4);
+    margin: var(--s-5) 0;
+  }
+  .interview-box h3 { margin-top: var(--s-2); }
+  .interview-box li, .interview-box p { max-width: 80ch; }
+  .live-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-4);
+    align-items: center;
+    padding: var(--s-3) var(--s-4);
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    margin-bottom: var(--s-3);
+  }
+  .live-controls label {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-1);
+    font: 500 var(--t-small) var(--font-mono);
+    color: var(--text-dim);
+    min-width: 195px;
+    flex: 1;
+  }
+  .live-controls label span.val-readout {
+    color: var(--text);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .live-controls input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .svg-title { fill: var(--text); font: 600 15px var(--font-body); }
+  .svg-sub { fill: var(--text-dim); font: 500 14px var(--font-mono); }
+  .svg-mono { fill: var(--text); font: 600 14px var(--font-mono); font-variant-numeric: tabular-nums; }
+  .slot-ok rect { fill: color-mix(in srgb, var(--ok) 18%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  .slot-warn rect { fill: color-mix(in srgb, var(--warn) 20%, var(--surface)); stroke: var(--warn); stroke-width: 2; }
+  .slot-risk rect { fill: color-mix(in srgb, var(--risk) 22%, var(--surface)); stroke: var(--risk); stroke-width: 2; }
+  .slot-ok text, .slot-warn text, .slot-risk text { fill: var(--text); font: 600 14px var(--font-mono); text-anchor: middle; }
+  .bar-bg { fill: var(--surface); stroke: var(--border-bright); stroke-width: 1; }
+  .bar-ok { fill: var(--ok); }
+  .bar-risk { fill: var(--risk); }
+  details {
+    margin: var(--s-3) 0;
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    padding: var(--s-2) var(--s-4);
+  }
+  details summary { cursor: pointer; font-weight: 600; }
+  details pre { overflow-x: auto; }
+  @media print { .live-controls { display: none; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <nav class="concept-nav-pills" aria-label="Các phần của bộ học liệu">
+    <a href="index.html">Phần 1 · Nền tảng + Q1–Q3</a>
+    <a href="q4-q7.html" aria-current="page">Phần 2 · Q4–Q7</a>
+    <a href="t1-t5-e1.html">Phần 3 · Trade-off T1–T5 &amp; Explain 60s</a>
+  </nav>
+</div>
+<nav class="ve-toc" data-layout="side" aria-label="Mục lục Phần 2 Q4–Q7">
+  <div>
+    <a href="#top-p2">Mở đầu Phần 2</a>
+    <a href="#q4">Q4 · HTTP 202 &amp; WithoutCancel</a>
+    <a href="#q5">Q5 · Struct Key Multi-Tenant</a>
+    <a href="#q6">Q6 · Rò rỉ Timer khi Retry</a>
+    <a href="#q7">Q7 · 2 Bug Context do AI viết</a>
+  </div>
+  <span class="pos"></span>
+</nav>
+<main>
+  <header id="top-p2">
+    <p class="eyebrow">Phần 2 / 3 · Bốn Cái Bẫy Tinh Vi Nhất Trên Production (Active Recall Q4 – Q7)</p>
+    <h1>Trả lời xong là <span class="num">cắt điện</span>, trùng chuỗi chữ là <span class="num">lộ khách hàng</span>, đặt <code>defer</code> trong <code>for</code> là <span class="num">treo đồng hồ</span></h1>
+    <p class="lead">Cả 4 câu hỏi ở phần này đều là những lỗi biên dịch xanh mượt 100%, chạy thử 1 request trên máy cá nhân không thấy sao, nhưng vừa đẩy lên Production tải cao là gây mất dữ liệu hoặc rò rỉ ngầm.</p>
+  </header>
+
+  <section id="q4">
+    <div class="sec-head">
+      <p class="ve-label caps">Câu hỏi 4</p>
+      <h2>Một HTTP Handler phải trả mã 202 Accepted ngay lập tức trong khi Worker chạy nền ghi bản ghi Compliance Audit vẫn giữ trace_id &amp; tenant_id. Tại sao truyền r.Context() thất bại, và context.WithoutCancel giải quyết an toàn thế nào?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip risk">Cái bẫy tự động cắt điện của thư viện net/http</span>
+      <p>Khi một HTTP request bước vào server Go, thư viện chuẩn <code>net/http</code> tự tạo ra <code>r.Context()</code> và cài sẵn lệnh dọn dẹp: <b>Ngay khoảnh khắc hàm <code>ServeHTTP</code> của bạn vừa kết thúc (return) để gửi gói tin <a class="ve-term" href="concepts/withoutcancel-detached.html#sec-202" data-term="http-202">202 Accepted</a> về cho khách, <code>net/http</code> lập tức gọi <code>cancel()</code> đóng chết <code>r.Context()</code>!</b><br>
+      Do đó nếu bạn viết <code>go writeAudit(r.Context(), record)</code> rồi <code>return</code> ngay ở dòng dưới: hàm chính thoát ở mili-giây thứ 2, còn goroutine <code>writeAudit</code> được lập lịch chạy ở mili-giây thứ 3 → Lúc <code>writeAudit</code> gọi xuống Database/Kafka, nó cầm trên tay một chiếc Context <b>đã chết cứng từ 1 ms trước</b> nên thất bại với lỗi <code>context canceled</code> 99.9% số lần!</p>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip ok">Chìa khóa thị giác Q4</span>
+      <p><b><a class="ve-term" href="concepts/withoutcancel-detached.html#sec-withoutcancel" data-term="without-cancel">context.WithoutCancel(r.Context())</a> là chiếc kéo cắt đứt sợi dây điện nối với cầu dao của Lễ Tân, nhưng giữ nguyên 100% xấp giấy dán nhãn <code>trace_id</code> và <code>tenant_id</code></b> — sau đó bạn chỉ việc gắn thêm một chiếc đồng hồ hẹn giờ mới (ví dụ <code>WithTimeout(..., 5s)</code>) cho riêng anh nhân viên kiểm toán!</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-q4-202">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 340" role="img" aria-label="4 bước dòng thời gian khi HTTP Handler trả 202 Accepted: truyền r.Context() bị hủy ngay khi ServeHTTP thoát, còn WithoutCancel kèm WithTimeout 5s ghi Audit an toàn">
+          <path class="ve-e is-hot" data-s="2" d="M295 100H365"/>
+          <path class="ve-e" data-s="3 4" d="M295 232H365"/>
+          <path class="ve-e" data-s="4" d="M635 232H685"/>
+
+          <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M295 100H365'); --dur: 700ms"/>
+          <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M295 232H365'); --dur: 700ms"/>
+          <circle class="ve-tok" data-s="4" r="6" style="offset-path: path('M635 232H685'); --dur: 750ms"/>
+
+          <g class="ve-n" data-s="0 1 2">
+            <rect class="sh" x="25" y="56" width="270" height="88" rx="6"/>
+            <text x="160" y="90">ServeHTTP trả 202 (t = 2ms)</text>
+            <text class="sub" x="160" y="118">Thoát hàm → Hủy r.Context()!</text>
+          </g>
+
+          <g class="ve-at slot-risk" data-s="2">
+            <rect x="365" y="56" width="545" height="88" rx="6"/>
+            <text x="637" y="90">✕ Cách sai: go audit(r.Context()) chạy ở t = 3ms</text>
+            <text x="637" y="118">DB từ chối ngay vì ctx.Err() == context.Canceled!</text>
+          </g>
+
+          <g class="ve-n is-key" data-s="0 3 4">
+            <rect class="sh" x="25" y="188" width="270" height="88" rx="6"/>
+            <text x="160" y="222">1. context.WithoutCancel</text>
+            <text class="sub" x="160" y="250">Done() == nil · Giữ đủ Value()</text>
+          </g>
+
+          <g class="ve-n" data-s="0 3 4">
+            <rect class="sh" x="365" y="188" width="270" height="88" rx="6"/>
+            <text x="500" y="222">2. Bọc WithTimeout(5s)</text>
+            <text class="sub" x="500" y="250">defer cancel() chống treo DB</text>
+          </g>
+
+          <g class="ve-n" data-s="0 4">
+            <rect class="sh" x="685" y="188" width="225" height="88" rx="6"/>
+            <text x="797" y="222">3. Bounded Worker</text>
+            <text class="sub" x="797" y="250">✓ Ghi đủ trace + tenant!</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/4">Thiết kế của net/http: Để không rò rỉ tài nguyên của từng HTTP request, server luôn hủy r.Context() ngay khi hàm handler kết thúc, bất kể goroutine con bạn vừa đẻ ra đã chạy xong hay chưa.</li>
+          <li data-n="2/4">Hậu quả trên thực tế: Truyền thẳng r.Context() gây mất âm thầm bản ghi kiểm toán; còn thay bừa bằng context.Background() thì đánh mất toàn bộ trace_id (OpenTelemetry) và tenant_id do middleware gắn vào!</li>
+          <li data-n="3/4">Cơ chế WithoutCancel (Go 1.21+): Bọc r.Context() trong một struct nhỏ chặn đứng Done() (trả về nil) và Err() (trả về nil), nhưng chuyển tiếp mọi lời gọi Value(key) xuyên thẳng lên r.Context() gốc để đọc nguyên vẹn trace_id &amp; tenant_id.</li>
+          <li data-n="4/4">Hai lớp bảo vệ bắt buộc đi kèm để an toàn 100%: (1) Phải bọc ngay context.WithTimeout(detached, 5*time.Second) kèm defer cancel() để tác vụ nền vẫn có hạn chót rõ ràng; (2) Đẩy qua Worker Pool / Queue có giới hạn + Graceful Shutdown (WaitGroup) để không mất bản ghi khi Pod tắt!</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước Q4">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Nhớ công thức chuẩn: <code>WithoutCancel</code> (giữ Value, bỏ dây hủy cũ) + <code>WithTimeout</code> mới (đặt hạn chót mới) + <code>WaitGroup / Queue</code> (chờ ghi xong khi tắt Pod).</figcaption>
+    </figure>
+
+    <details>
+      <summary>Xem mẫu code Go 1.21+ chuẩn Production cho HTTP <code>202 Accepted</code> + Compliance Audit</summary>
+      <pre><code>func (h *Handler) SubmitOrder(w http.ResponseWriter, r *http.Request) {
+    // 1. Tách khỏi tín hiệu hủy của HTTP request nhưng giữ nguyên trace_id &amp; tenant_id
+    baseCtx := context.WithoutCancel(r.Context())
+
+    // 2. Đẩy vào hàng đợi Worker có giới hạn (tránh đẻ goroutine vô hạn gây OOM)
+    h.auditWg.Add(1)
+    go func() {
+        defer h.auditWg.Done()
+        // 3. BẮT BUỘC gắn đồng hồ timeout riêng + defer cancel()
+        auditCtx, cancel := context.WithTimeout(baseCtx, 5*time.Second)
+        defer cancel()
+
+        _ = h.auditRepo.Insert(auditCtx, AuditEvent{Action: "ORDER_SUBMITTED"})
+    }()
+
+    w.WriteHeader(http.StatusAccepted) // Trả 202 ngay; r.Context() bị hủy tại đây vẫn an toàn!
+}</code></pre>
+    </details>
+  </section>
+
+  <section id="q5">
+    <div class="sec-head">
+      <p class="ve-label caps">Câu hỏi 5</p>
+      <h2>Tại sao Middleware đa khách hàng (Multi-tenant) bắt buộc phải dùng Unexported Struct Key (type tenantKey struct{}) thay vì String Key ("tenant_id") trong context.WithValue?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip warn">Một lỗ hổng rò rỉ dữ liệu chéo ngân hàng chỉ vì lười khai báo 1 dòng struct rỗng</span>
+      <p>Hàm <code>context.WithValue(ctx, key, val)</code> nhận tham số <code>key</code> có kiểu là <code>any</code> (tức <code>interface{}</code>). Trong ngôn ngữ Go, hai biến <code>interface{}</code> được coi là <b>BẰNG NHAU (<code>==</code>) khi và chỉ khi chúng trùng cả Kiểu Động (Dynamic Type) lẫn Giá Trị (Dynamic Value)</b>.<br>
+      • Nếu Middleware xác thực của bạn dùng chuỗi chữ <code>"tenant_id"</code> làm khóa (<a class="ve-term" href="concepts/withvalue-struct-key.html#sec-collision" data-term="key-collision">String Key Collision</a>): Bất kỳ package nào khác trong dự án (SDK thanh toán, thư viện tracking, hay code của một lập trình viên khác) cũng có thể gọi <code>WithValue(ctx, "tenant_id", ...)</code>. Vì cả hai đều có kiểu là <code>string</code> và giá trị là <code>"tenant_id"</code>, mắt xích mới bọc ngoài sẽ <b>ghi đè (shadow) hoàn toàn</b> mã khách hàng đã xác thực, dẫn đến đọc/ghi nhầm dữ liệu sang khách hàng khác!<br>
+      • Khi khai báo <a class="ve-term" href="concepts/withvalue-struct-key.html#sec-structkey" data-term="struct-key">type tenantKey struct{}</a> (chữ <code>t</code> viết thường = unexported): Kiểu đầy đủ của nó trong runtime Go là <code>ten_module/internal/auth.tenantKey</code>. Không một package nào bên ngoài có quyền chạm tới kiểu này, nên <b>tuyệt đối bất khả xâm phạm</b>!</p>
+    </div>
+
+    <div class="interview-box">
+      <span class="chip ok">Chốt hạ phỏng vấn Q5</span>
+      <h3>3 lý do kỹ thuật ghi điểm tối đa</h3>
+      <ul>
+        <li><b>1. Cách ly không gian tên ở mức hệ thống kiểu (Compile-time Namespace Isolation):</b> So sánh <code>any == any</code> kiểm tra định danh kiểu đầy đủ theo package (<code>pkgA.tenantKey != pkgB.tenantKey</code>), loại bỏ 100% khả năng đụng độ hoặc giả mạo (spoofing) mã Tenant từ thư viện bên thứ ba.</li>
+        <li><b>2. Đóng gói quyền truy cập qua hàm có kiểu tĩnh (Type-safe Accessors):</b> Buộc mọi nơi phải đi qua cặp hàm <code>auth.WithTenantID(ctx, id string)</code> và <code>auth.TenantIDFrom(ctx) (string, bool)</code>, loại bỏ lỗi gõ sai chính tả chuỗi key hay ép kiểu <code>.(string)</code> gây panic lúc chạy.</li>
+        <li><b>3. Zero Heap Allocation cho Key:</b> Biến <code>tenantKey{}</code> là struct rỗng (<code>sizeof == 0</code>), khi đóng hộp vào interface <code>any</code> không tốn một byte cấp phát bộ nhớ động nào trên Heap!</li>
+      </ul>
+    </div>
+
+    <details>
+      <summary>Xem mẫu code Package <code>tenantctx</code> chuẩn mực (0 byte key + Type-safe)</summary>
+      <pre><code>package tenantctx
+
+import "context"
+
+// Không xuất khẩu (chữ đầu viết thường) -&gt; Không package nào ngoài tenantctx tạo được key này!
+type tenantKey struct{}
+
+func WithID(ctx context.Context, tenantID string) context.Context {
+    return context.WithValue(ctx, tenantKey{}, tenantID)
+}
+
+func IDFrom(ctx context.Context) (string, bool) {
+    id, ok := ctx.Value(tenantKey{}).(string)
+    return id, ok &amp;&amp; id != ""
+}</code></pre>
+    </details>
+  </section>
+
+  <section id="q6">
+    <div class="sec-head">
+      <p class="ve-label caps">Câu hỏi 6</p>
+      <h2>Rò rỉ bộ nhớ và Timer nào xảy ra nếu gọi context.WithTimeout bên trong vòng lặp Retry mà để defer cancel() tới lúc thoát hàm (hoặc bỏ quên cancel khi gặp lỗi)?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip risk">Cái bẫy <code>defer</code> nằm trong vòng lặp <code>for</code></span>
+      <p>Nhiều lập trình viên Go quen tay cứ gõ <code>ctx, cancel := context.WithTimeout(...)</code> là gõ ngay <code>defer cancel()</code> ở dòng kế tiếp. Đặt ở hàm thường thì đúng, nhưng đặt <b>bên trong vòng lặp <code>for</code></b> (ví dụ vòng lặp retry 10 lần hoặc worker tiêu thụ message chạy suốt nhiều giờ) lại gây ra <a class="ve-term" href="concepts/timer-leak-afterfunc.html#sec-timerleak" data-term="timer-leak">rò rỉ kép</a>:<br>
+      Vì <b><code>defer</code> trong Go neo vào Hàm (Function-scoped) chứ không neo vào Khối lệnh <code>{ }</code> (Block-scoped)</b>! Xong vòng thử thứ 1, thứ 2... hàm chưa thoát nên <code>cancel()</code> chưa hề được gọi:</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-q6-leak">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 315" role="img" aria-label="Hai cấu trúc bên trong Go Runtime bị phình bộ nhớ khi không gọi cancel ngay sau mỗi vòng lặp Retry">
+          <path class="ve-e is-hot" data-s="1 2" d="M275 110H345"/>
+          <path class="ve-e is-hot" data-s="1 2" d="M275 210H345"/>
+          <path class="ve-e" data-s="3" d="M625 160H675"/>
+
+          <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M275 110H345'); --dur: 700ms"/>
+          <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M275 210H345'); --dur: 700ms"/>
+          <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M625 160H675'); --dur: 750ms"/>
+
+          <g class="ve-n" data-s="0 1 2">
+            <rect class="sh" x="25" y="114" width="250" height="96" rx="6"/>
+            <text x="150" y="150">Vòng lặp for Retry</text>
+            <text class="sub" x="150" y="178">WithTimeout(parent, 30s)</text>
+          </g>
+
+          <g class="ve-at slot-risk" data-s="1 2">
+            <rect x="335" y="54" width="300" height="88" rx="6"/>
+            <text x="485" y="88">✕ Rò rỉ 1: Runtime Timer Heap</text>
+            <text x="485" y="116">Xong 5ms, vẫn giữ timer 30s</text>
+          </g>
+
+          <g class="ve-at slot-risk" data-s="2">
+            <rect x="335" y="176" width="300" height="88" rx="6"/>
+            <text x="485" y="210">✕ Rò rỉ 2: Map parent.children</text>
+            <text x="485" y="238">Cha găm chặt các timerCtx cũ</text>
+          </g>
+
+          <g class="ve-n is-key" data-s="0 3">
+            <rect class="sh" x="675" y="114" width="245" height="96" rx="6"/>
+            <text x="797" y="150">✓ Tách hàm doAttempt()</text>
+            <text class="sub" x="797" y="178">Gỡ Timer + Xóa khỏi Cha</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/3">Rò rỉ thứ nhất (Runtime Timer Min-Heap): Dù lần gọi RPC kết thúc trong 5 ms nhưng bạn đặt timeout 30 giây, cấu trúc *time.Timer vẫn nằm lỳ trong min-heap của Quầy P suốt 29.995 giây còn lại, làm chậm thao tác quản lý timer của scheduler!</li>
+          <li data-n="2/3">Rò rỉ thứ hai (Map parentCtx.children &amp; mảng defer): Mỗi timerCtx con đăng ký vào map children của parentCtx. Đặc biệt nếu parentCtx là một context sống dài hạn (ví dụ worker sống cả ngày), map children và ngăn xếp các bản ghi defer sẽ phình to vô hạn gây OOM!</li>
+          <li data-n="3/3">Cách sửa sạch nhất: Tách mỗi lần thử ra một hàm riêng (ví dụ err := runAttempt(parentCtx)) và đặt defer cancel() trong hàm nhỏ đó — vừa đảm bảo mọi nhánh return/panic đều gỡ timer ngay lập tức, vừa không bao giờ sót!</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước Q6">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Linter <code>govet (lostcancel)</code> chỉ bắt được lỗi quên gọi <code>cancel</code> hoàn toàn, nhưng thường KHÔNG cảnh báo khi bạn đặt <code>defer cancel()</code> bên trong vòng lặp <code>for</code> (cần thêm linter <code>fatcontext</code>)!</figcaption>
+    </figure>
+
+    <details>
+      <summary>Xem đối chiếu code Lỗi vs Code Chuẩn trong vòng lặp Retry</summary>
+      <pre><code>// ✕ CODE LỖI: defer chỉ chạy khi thoát hàm CallWithRetry -&gt; tích tụ Timer &amp; parent.children!
+func CallWithRetryBad(parent context.Context) error {
+    for attempt := 0; attempt &lt; 5; attempt++ {
+        attemptCtx, cancel := context.WithTimeout(parent, 10*time.Second)
+        defer cancel() // SAI! Chưa thoát hàm nên chưa gọi!
+        if err := rpcCall(attemptCtx); err == nil {
+            return nil
+        }
+    }
+    return errors.New("all retries failed")
+}
+
+// ✓ CODE CHUẨN: Tách hàm con hoặc gọi cancel() tường minh ngay cuối mỗi vòng lặp
+func CallWithRetryGood(parent context.Context) error {
+    runOnce := func() error {
+        attemptCtx, cancel := context.WithTimeout(parent, 10*time.Second)
+        defer cancel() // ĐÚNG! Chạy ngay khi hết 1 lần thử!
+        return rpcCall(attemptCtx)
+    }
+    for attempt := 0; attempt &lt; 5; attempt++ {
+        if err := runOnce(); err == nil || parent.Err() != nil {
+            return err
+        }
+    }
+    return errors.New("all retries failed")
+}</code></pre>
+    </details>
+  </section>
+
+  <section id="q7">
+    <div class="sec-head">
+      <p class="ve-label caps">Câu hỏi 7</p>
+      <h2>Hai lỗi Context nào mà các AI Coding Agents liên tục đưa vào code Go (lưu ctx trong struct; đánh rơi request ctx thay bằng context.Background()), và chúng làm sập gì trên Production?</h2>
+    </div>
+
+    <div class="ve-table">
+      <table>
+        <thead>
+          <tr>
+            <th>Bug kinh điển của AI Agent</th>
+            <th>Vì sao AI hay viết như vậy?</th>
+            <th>Hậu quả nổ tung trên Production</th>
+            <th>Cách chặn đứng trên CI</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><b>1. Nhét <code>ctx</code> vào trong <code>struct</code></b><br>(<a class="ve-term" href="concepts/withoutcancel-detached.html#sec-antipattern" data-term="ctx-in-struct">ctx-in-struct</a>: <code>type Client struct { ctx context.Context }</code>)</td>
+            <td>AI lười sửa chữ ký của 6 hàm trung gian nên cất luôn <code>ctx</code> vào trường của <code>struct</code> lúc khởi tạo để tiện lấy ra dùng.</td>
+            <td>• Nếu lưu <code>r.Context()</code> của khách #1 vào service dùng chung: khách #1 vừa xong là <b>toàn bộ khách #2..#10.000 đều dính lỗi <code>context canceled</code>!</b><br>• Nếu ghi đè <code>s.ctx = r.Context()</code> theo từng request: dính <b>Data Race</b> và râu ông nọ cắm cằm bà kia (trộn lẫn Tenant/Trace của hai khách!).</td>
+            <td>Linter <code>containedctx</code> &amp; <code>go vet</code>; quy ước cứng: <code>ctx</code> chỉ truyền qua tham số đầu tiên của hàm.</td>
+          </tr>
+          <tr>
+            <td><b>2. Đánh rơi <code>ctx</code>, thay bừa bằng <code>context.Background()</code> ở giữa chuỗi</b></td>
+            <td>Khi gọi một hàm DB/HTTP đòi <code>ctx</code> bên trong một hàm helper không có sẵn <code>ctx</code>, AI tự bịa <code>context.Background()</code> nhét vào cho code biên dịch qua!</td>
+            <td>• <b>Cắt đứt dây phanh:</b> Khách hủy hoặc hết hạn 500ms nhưng lệnh SQL bên dưới biến thành <a class="ve-term" href="concepts/microservice-mesh-cascade.html#sec-zombie" data-term="zombie-work">Zombie</a> chạy bất tử làm sập DB Pool.<br>• <b>Đứt gãy Observability &amp; Auth:</b> Mất sạch OpenTelemetry Span cha (trace bị đứt làm hai mảnh rời rạc) và mất luôn <code>tenant_id</code> bảo mật!</td>
+            <td>Linter <code>contextcheck</code> &amp; <code>noctx</code> trong <code>golangci-lint</code> (báo đỏ ngay khi có <code>ctx</code> ở hàm cha mà hàm con lại tự gọi <code>Background()</code>!).</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip ok">Chặng cuối cùng</span>
+      <p>Bấm chuyển sang <b><a href="t1-t5-e1.html">Phần 3: 5 Bài Toán Trade-offs (T1–T5) &amp; Phòng Luyện Nói 60 Giây (E1) →</a></b> để rèn tư duy ra quyết định kiến trúc và tự kiểm tra bài giải thích 60 giây không dùng từ cấm!</p>
+    </div>
+  </section>
+</main>
+<script src="assets/glossary.js"></script>
+</body>
+</html>

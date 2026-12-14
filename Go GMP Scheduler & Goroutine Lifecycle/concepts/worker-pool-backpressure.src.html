@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 9 · Worker Pool, Semaphore và Cơ chế Backpressure</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .sim-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px 16px;
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    margin-bottom: 12px;
+  }
+  .sim-bar button {
+    font: 600 12.5px var(--font-mono);
+    padding: 7px 12px;
+    border-radius: var(--r-1);
+    border: 1px solid var(--border-bright);
+    background: var(--bg);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .sim-bar button.primary { background: var(--accent-dim); border-color: var(--accent); }
+  .svg-h { fill: var(--text); font: 600 15px var(--font-body); }
+  .svg-m { fill: var(--text-dim); font: 500 14px var(--font-mono); }
+  .c-ok { fill: color-mix(in srgb, var(--ok) 18%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  .c-warn { fill: color-mix(in srgb, var(--warn) 18%, var(--surface)); stroke: var(--warn); stroke-width: 2; }
+  .c-card { fill: var(--surface); stroke: var(--border-bright); stroke-width: 1.5; }
+  @media print { .sim-bar { display: none; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="9 trang phụ giải thích thuật ngữ">
+    <a href="g-m-p.html">1. G-M-P</a>
+    <a href="run-queues.html">2. Hàng đợi</a>
+    <a href="stack-context-switch.html">3. Stack &amp; Context switch</a>
+    <a href="netpoll-syscall.html">4. Netpoll &amp; Syscall</a>
+    <a href="gomaxprocs-cfs.html">5. GOMAXPROCS &amp; CFS</a>
+    <a href="channel-leak.html">6. Leak &amp; Channel</a>
+    <a href="preemption-stw.html">7. Preemption &amp; STW</a>
+    <a href="cgo-lockosthread.html">8. cgo &amp; LockOSThread</a>
+    <a href="worker-pool-backpressure.html" aria-current="page">9. Worker pool</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-pool">
+    <p class="eyebrow">Trang phụ nền tảng 9 / 9 · Nghệ thuật giữ hệ thống sống sót khi bão tải ập tới</p>
+    <h1>Worker Pool &amp; Semaphore khóa chặt <span class="num">trần bộ nhớ</span>, còn Backpressure là tín hiệu <span class="num">"Bếp đầy rồi, chậm lại!"</span></h1>
+    <p class="lead">Vì tạo goroutine trong Go quá dễ (chỉ cần gõ 2 chữ <code>go</code>), lỗi thiết kế phổ biến nhất là quên đặt trần số lượng tác vụ chạy đồng thời.</p>
+  </header>
+
+  <div class="story-banner" id="sec-semaphore">
+    <span class="chip ok">Phân biệt nhanh 3 khái niệm trong Nhà hàng Bếp Go</span>
+    <p>• <b>1. Worker Pool:</b> Tuyển cố định <b>4 đầu bếp</b> đứng trực bên một băng chuyền chứa tối đa <b>6 khay chờ</b>. Không bao giờ đẻ thêm goroutine mới khi đang chạy.<br>
+    • <b>2. Semaphore (Thẻ ra vào bếp — ví dụ <code>chan struct{}</code> kích thước 4 hoặc <code>errgroup.SetLimit(4)</code>):</b> Vẫn tạo goroutine mới cho từng việc nhưng phát đúng <b>4 chiếc thẻ từ</b>: ai lấy được thẻ mới được bê thùng hàng nặng vào nấu, xong trả thẻ cho người sau. Trong Go hiện đại, Semaphore thường gọn và ít tốn RAM nhàn rỗi hơn Worker Pool cố định!<br>
+    • <b>3. <span id="sec-backpressure">Backpressure (Áp lực ngược)</span>:</b> Khi cả 4 người đang bận và băng chuyền 6 chỗ cũng đã kín, quầy thu ngân phía trước <b>bị chặn lại hoặc nhận tín hiệu báo đầy</b> để ngừng nhận bừa đơn mới (tránh chất nổ kho RAM!).</p>
+  </div>
+
+  <section>
+    <div class="sec-head">
+      <p class="ve-label caps">Băng chuyền tương tác</p>
+      <h2>Bấm dồn đơn liên tục vào bếp 4 người để tận mắt thấy Backpressure xuất hiện khi nào</h2>
+    </div>
+
+    <figure id="fig-bp-sim">
+      <div id="bp-mount"></div>
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 880 215" role="img" aria-label="Mô phỏng 4 Worker đang xử lý, hàng đợi 6 chỗ và tín hiệu Backpressure khi hàng đợi chạm trần">
+          <g id="bp-layer"></g>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Dù bạn có bấm <b>+ Dồn thêm 3 đơn</b> bao nhiêu lần đi nữa, tổng số đơn nằm trong RAM không bao giờ vượt quá <code>4 + 6 = 10 đơn</code>!</figcaption>
+    </figure>
+  </section>
+</main>
+<script src="../assets/glossary.js"></script>
+<script>
+(function () {
+  var mount = document.getElementById("bp-mount");
+  var layer = document.getElementById("bp-layer");
+  if (!mount || !layer) return;
+
+  mount.innerHTML =
+    '<div class="sim-bar">' +
+      '<button type="button" class="primary" id="btn-push">+ Dồn thêm 3 đơn vào Bếp</button>' +
+      '<button type="button" id="btn-done">✓ Bếp nấu xong 2 đơn</button>' +
+      '<button type="button" id="btn-rst">↺ Reset</button>' +
+    '</div>';
+
+  var active = 2;
+  var queued = 0;
+  var rejected = 0;
+  var msg = "Bếp thông thoáng: 2 / 4 thẻ đang dùng, băng chuyền chờ 0 / 6.";
+
+  function draw() {
+    var full = (active === 4 && queued === 6);
+    layer.innerHTML =
+      '<text class="svg-h" x="30" y="34">' + msg + '</text>' +
+
+      '<rect class="c-ok" x="30" y="58" width="255" height="125" rx="8"/>' +
+      '<text class="svg-h" x="157" y="98" text-anchor="middle">Đang nấu (Semaphore = 4)</text>' +
+      '<text class="svg-m" x="157" y="136" text-anchor="middle">' + active + ' / 4 worker bận</text>' +
+
+      '<rect class="' + (queued === 6 ? "c-warn" : "c-card") + '" x="312" y="58" width="255" height="125" rx="8"/>' +
+      '<text class="svg-h" x="439" y="98" text-anchor="middle">Băng chuyền đệm (Max = 6)</text>' +
+      '<text class="svg-m" x="439" y="136" text-anchor="middle">' + queued + ' / 6 khay chờ</text>' +
+
+      '<rect class="' + (full ? "c-warn" : "c-card") + '" x="595" y="58" width="255" height="125" rx="8"/>' +
+      '<text class="svg-h" x="722" y="98" text-anchor="middle">Van Backpressure</text>' +
+      '<text class="svg-m" x="722" y="136" text-anchor="middle">' + (full ? ("ĐANG CHẶN! (Đã từ chối " + rejected + ")") : "Đang mở bình thường") + '</text>';
+  }
+
+  document.getElementById("btn-push").addEventListener("click", function () {
+    var blockedNow = 0;
+    for (var i = 0; i < 3; i++) {
+      if (active < 4) active++;
+      else if (queued < 6) queued++;
+      else { rejected++; blockedNow++; }
+    }
+    msg = blockedNow > 0
+      ? "⚡ BACKPRESSURE KÍCH HOẠT! Bếp và băng chuyền đã kín (10/10), chặn/tràn đĩa " + blockedNow + " đơn dư để bảo vệ RAM!"
+      : "Đã nhận thêm 3 đơn vào trong giới hạn an toàn của bếp.";
+    draw();
+  });
+
+  document.getElementById("btn-done").addEventListener("click", function () {
+    for (var i = 0; i < 2; i++) {
+      if (queued > 0) queued--;
+      else if (active > 0) active--;
+    }
+    msg = "Nấu xong 2 đơn: Băng chuyền tự đẩy đơn chờ vào thế chỗ!";
+    draw();
+  });
+
+  document.getElementById("btn-rst").addEventListener("click", function () {
+    active = 2; queued = 0; rejected = 0;
+    msg = "Đã đặt lại trạng thái bếp.";
+    draw();
+  });
+
+  draw();
+})();
+</script>
+</body>
+</html>

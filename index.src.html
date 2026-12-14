@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>System Design With Visuals — Thư Viện Học Kiến Trúc Hệ Thống Cho Người Học Visual Key</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 820px; } }
+  .course-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    gap: 18px;
+    margin: 24px 0;
+  }
+  .course-card {
+    display: block;
+    background: var(--surface);
+    border: 1.5px solid var(--border-bright);
+    border-radius: var(--r-2);
+    padding: 20px 22px;
+    text-decoration: none;
+    color: var(--text);
+    transition: transform 150ms ease, border-color 150ms ease;
+  }
+  .course-card:hover {
+    border-color: var(--accent);
+    transform: translateY(-3px);
+  }
+  .course-tag {
+    font: 600 12px var(--font-mono);
+    color: var(--accent);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .course-title {
+    font-size: 19px;
+    font-weight: 700;
+    margin: 8px 0 10px 0;
+  }
+  .course-desc {
+    font-size: 14px;
+    color: var(--text-dim);
+    line-height: 1.55;
+    margin: 0 0 14px 0;
+  }
+  .course-cta {
+    font: 600 12.5px var(--font-mono);
+    color: var(--text);
+    background: var(--accent-dim);
+    border: 1px solid var(--accent);
+    border-radius: 5px;
+    padding: 6px 12px;
+    display: inline-block;
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="eyebrow">Visual Key Learning Repository · Dual Coding &amp; Interactive Simulation</p>
+    <h1>Học <span class="num">System Design &amp; Go Internals</span> qua chuyển động, câu chuyện đời thường và thí nghiệm trực tiếp</h1>
+    <p class="lead">Thiết kế dành riêng cho người học kiểu <b>Visual Key</b>: không nhồi chữ học thuật khô khan — mọi bài toán đều có <b>cốt truyện xuyên suốt</b>, <b>trình tua bước gói tin (Scene Player)</b>, <b>thanh trượt mô phỏng thời gian thực</b>, <b>bong bóng giải nghĩa khi rê chuột (Hover Bubble)</b> và <b>hệ thống trang phụ giải thích từ con số 0</b>.</p>
+    <p class="meta">3 Chuyên đề lớn · 30 Trang HTML tương tác độc lập · Tiếng Việt</p>
+  </header>
+
+  <figure id="fig-roadmap">
+    <div class="frame">
+      <svg class="ve-svg" viewBox="0 0 920 205" role="img" aria-label="Lộ trình 3 chuyên đề từ tầng mạng DNS bên ngoài đi vào bộ lập lịch Go GMP và cơ chế hủy Context xuyên Microservices">
+        <path class="ve-e" d="M295 102H335"/>
+        <path class="ve-e is-hot" d="M585 102H625"/>
+        <path data-flow="learn" data-every="650" d="M162 102H460H760"/>
+        <g class="ve-dots" aria-hidden="true"></g>
+
+        <g class="ve-n">
+          <rect class="sh" x="30" y="54" width="265" height="96" rx="6"/>
+          <text x="162" y="90">1. DNS &amp; Định Tuyến Biên</text>
+          <text class="sub" x="162" y="118">5 Trade-offs + 7 Trang phụ</text>
+        </g>
+
+        <g class="ve-n is-key">
+          <rect class="sh" x="335" y="54" width="250" height="96" rx="6"/>
+          <text x="460" y="90">2. Go GMP &amp; Goroutine</text>
+          <text class="sub" x="460" y="118">12 Bài toán + 9 Trang phụ</text>
+        </g>
+
+        <g class="ve-n">
+          <rect class="sh" x="625" y="54" width="265" height="96" rx="6"/>
+          <text x="757" y="90">3. Go Context &amp; Hủy Mạng</text>
+          <text class="sub" x="757" y="118">13 Bài toán + 7 Trang phụ</text>
+        </g>
+      </svg>
+    </div>
+    <figcaption><span class="fig-n"></span>Lộ trình đi trọn từ rìa Internet (DNS, BGP Anycast) vào trái tim thực thi của Go (GMP Scheduler) rồi xuyên qua lưới 30+ Microservices (Context &amp; PostgreSQL Cancel).</figcaption>
+  </figure>
+
+  <div class="course-grid">
+    <a class="course-card" href="DNS%20basics%20%26%20resolution%20hierarchy/index.html">
+      <div class="course-tag">Chuyên đề 01 · 8 Trang tương tác</div>
+      <div class="course-title">DNS Basics &amp; Resolution Hierarchy</div>
+      <p class="course-desc">Câu chuyện chuỗi quán <b>trasuangon.vn</b>: TTL 60s vs Cloudflare BGP Anycast, vì sao CNAME làm mù Email MX ở Zone Apex, Split-Horizon vs MagicDNS, Go Pool ghim Pod K8s, và DoH/DoT + DNSSEC.</p>
+      <span class="course-cta">Mở Chuyên đề DNS →</span>
+    </a>
+
+    <a class="course-card" href="Go%20GMP%20Scheduler%20%26%20Goroutine%20Lifecycle/index.html">
+      <div class="course-tag">Chuyên đề 02 · 12 Trang tương tác</div>
+      <div class="course-title">Go GMP Scheduler, Leaks &amp; Preemption</div>
+      <p class="course-desc">Câu chuyện <b>Nhà hàng Bếp Go</b>: Mô hình G-M-P &amp; runnext, Stack 2KB M:N, Netpoll vs Blocking Syscall/cgo, cầu dao CFS 97ms trên K8s, rò rỉ Unbuffered Chan, chuông SIGURG 10ms và Worker Pool.</p>
+      <span class="course-cta">Mở Chuyên đề Go GMP →</span>
+    </a>
+
+    <a class="course-card" href="Go%20Internals%20Cancellation%20Trees%2C%20Deadlines%20and%20Cross%20Service%20Propagation/index.html">
+      <div class="course-tag">Chuyên đề 03 · 10 Trang tương tác</div>
+      <div class="course-title">Go Context Internals &amp; Cross-Service Cancel</div>
+      <p class="course-desc">Giải phẫu 4 struct stdlib, bão Zombie ở lưới 30+ Microservice, ngắt 50ms xuyên qua gRPC RST_STREAM tới pgx Out-of-Band Cancel, HTTP 202 WithoutCancel, Struct Key, AfterFunc &amp; Phòng tập E1 60s.</p>
+      <span class="course-cta">Mở Chuyên đề Go Context →</span>
+    </a>
+  </div>
+</main>
+</body>
+</html>

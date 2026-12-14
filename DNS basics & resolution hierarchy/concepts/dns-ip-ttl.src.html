@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 1 · DNS, Địa chỉ IP và Hạn sử dụng TTL là gì?</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 860px; } }
+  .sim-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    padding: 12px 16px;
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    margin-bottom: 12px;
+  }
+  .sim-bar button {
+    font: 600 12.5px var(--font-mono);
+    padding: 7px 13px;
+    border-radius: var(--r-1);
+    border: 1px solid var(--border-bright);
+    background: var(--bg);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .sim-bar button.primary {
+    background: var(--accent-dim);
+    border-color: var(--accent);
+  }
+  .svg-h { fill: var(--text); font: 600 15px var(--font-body); }
+  .svg-m { fill: var(--text-dim); font: 500 14px var(--font-mono); }
+  .svg-val { fill: var(--text); font: 700 16px var(--font-mono); }
+  .box-ok { fill: color-mix(in srgb, var(--ok) 16%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  .box-warn { fill: color-mix(in srgb, var(--warn) 18%, var(--surface)); stroke: var(--warn); stroke-width: 2; }
+  .box-risk { fill: color-mix(in srgb, var(--risk) 20%, var(--surface)); stroke: var(--risk); stroke-width: 2; }
+  @media print { .sim-bar { display: none; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="Các trang phụ giải thích thuật ngữ">
+    <a href="dns-ip-ttl.html" aria-current="page">1. DNS &amp; TTL</a>
+    <a href="isp-stub-firewall.html">2. Stub, ISP &amp; Firewall</a>
+    <a href="bgp-anycast.html">3. BGP &amp; Anycast</a>
+    <a href="zone-apex-records.html">4. Zone Apex &amp; CNAME</a>
+    <a href="split-horizon-vpc.html">5. VPC &amp; Split-Horizon</a>
+    <a href="tcp-pool-k8s-pod.html">6. TCP Pool &amp; K8s Pod</a>
+    <a href="udp53-doh-dot-dnssec.html">7. UDP/53, DoH &amp; DNSSEC</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-ip">
+    <p class="eyebrow">Trang phụ nền tảng 1 / 7 · Dành cho người mới bắt đầu</p>
+    <h1>DNS là <span class="num">Tổng đài Danh bạ</span> dịch tên quán ra số nhà IP, còn TTL là <span class="num">hạn dùng</span> của tờ giấy nháp</h1>
+    <p class="lead">Con người thích nhớ tên chữ như <b>trasuangon.vn</b>, nhưng hệ thống mạng toàn cầu chỉ biết giao hàng tới tọa độ số nhà như <b>198.51.100.10</b>.</p>
+  </header>
+
+  <div class="story-banner">
+    <span class="chip info">Câu chuyện đời thường</span>
+    <p>Hãy tưởng tượng bạn muốn đặt trà sữa ở quán <b>trasuangon.vn</b>. Anh shipper (gói dữ liệu) không biết cái tên đó nằm ở đâu trên phố, anh ấy bắt buộc phải có <b>Số nhà chính xác</b> (<a class="ve-term" href="dns-ip-ttl.html#sec-ip" data-term="ip">Địa chỉ IP</a>, ví dụ <code>198.51.100.10</code> = Số 10 Nguyễn Huệ). Vì vậy trước khi shipper lên xe, điện thoại của bạn phải gọi lên <b>Tổng đài 1080 (<a class="ve-term" href="dns-ip-ttl.html" data-term="dns">DNS</a>)</b> để hỏi số nhà, rồi chép vào một tờ giấy nhớ dán lên tủ lạnh kèm dòng chữ: <b>"Tờ giấy này hết hạn sau 60 giây (<a class="ve-term" href="dns-ip-ttl.html#sec-ttl" data-term="ttl">TTL</a>)"</b>.</p>
+  </div>
+
+  <figure class="ve-steps" id="fig-dns-basic">
+    <div class="frame">
+      <svg class="ve-svg" viewBox="0 0 880 300" role="img" aria-label="4 bước điện thoại hỏi DNS để lấy địa chỉ IP rồi chạy thẳng tới quán trà sữa">
+        <path class="ve-e" data-s="0 1" d="M265 92H565"/>
+        <text class="ve-el" x="415" y="76" data-s="0 1">1. Hỏi: trasuangon.vn ở đâu?</text>
+
+        <path class="ve-e" data-s="2" d="M565 118H265"/>
+        <text class="ve-el" x="415" y="142" data-s="2">2. Trả: Số 198.51.100.10 (nhớ 60s)</text>
+
+        <path class="ve-e is-hot" data-s="3 4" d="M265 224H565"/>
+        <text class="ve-el" x="415" y="208" data-s="3 4">3. Shipper phóng thẳng tới số .10!</text>
+
+        <circle class="ve-tok" data-s="1" r="6" style="offset-path: path('M265 92H565'); --dur: 1000ms"/>
+        <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M565 118H265'); --dur: 1000ms"/>
+        <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M265 224H565'); --dur: 950ms"/>
+        <circle class="ve-tok" data-s="4" r="6" style="offset-path: path('M265 224H565'); --dur: 950ms"/>
+        <circle class="ve-tok" data-s="4" r="6" style="offset-path: path('M265 224H565'); --dur: 950ms; --d: 260ms"/>
+
+        <g class="ve-n is-key" data-s="0 1 2 3 4">
+          <rect class="sh" x="30" y="54" width="235" height="92" rx="6"/>
+          <text x="147" y="88">Điện thoại của bạn</text>
+          <g class="ve-vals">
+            <text class="sub" data-s="0" x="147" y="116">Giấy nhớ: Trống trơn</text>
+            <text class="sub" data-s="2" x="147" y="116">Đã ghi: .10 (còn 60s)</text>
+            <text class="sub" data-s="4" x="147" y="116">Đọc giấy nhớ, khỏi hỏi!</text>
+          </g>
+        </g>
+
+        <g class="ve-n" data-s="0 1 2">
+          <rect class="sh" x="565" y="54" width="280" height="92" rx="6"/>
+          <text x="705" y="88">Tổng đài Danh bạ DNS</text>
+          <text class="sub" x="705" y="116">Sổ gốc: trasuangon.vn = .10</text>
+        </g>
+
+        <g class="ve-n" data-s="0 3 4">
+          <rect class="sh" x="30" y="182" width="235" height="84" rx="6"/>
+          <text x="147" y="216">Shipper (Gói dữ liệu)</text>
+          <text class="sub" x="147" y="242">Cầm địa chỉ 198.51.100.10</text>
+        </g>
+
+        <g class="ve-n" data-s="0 3 4">
+          <rect class="sh" x="565" y="182" width="280" height="84" rx="6"/>
+          <text x="705" y="216">Quán Trà Sữa (Server)</text>
+          <text class="sub" x="705" y="242">Số nhà IP: 198.51.100.10</text>
+        </g>
+      </svg>
+    </div>
+    <div class="ve-player">
+      <ol class="ve-cap">
+        <li data-n="1/4">Bước 1 — Lần đầu gõ tên quán: Tờ giấy nhớ trên điện thoại còn trống, nên máy phải gửi câu hỏi lên Tổng đài DNS.</li>
+        <li data-n="2/4">Bước 2 — Nhận số nhà &amp; dán giấy nhớ: Tổng đài trả về số nhà 198.51.100.10 kèm hạn dùng TTL = 60 giây.</li>
+        <li data-n="3/4">Bước 3 — Giao hàng trực tiếp: Có số nhà rồi, gói dữ liệu chạy thẳng tới máy chủ Quán Trà Sữa mà không đi qua Tổng đài DNS nữa.</li>
+        <li data-n="4/4">Bước 4 — Tiết kiệm thời gian nhờ Cache: Trong suốt 60 giây tiếp theo, bạn đặt thêm 10 ly nữa thì máy cứ nhìn tờ giấy nhớ mà phóng thẳng đi ngay!</li>
+      </ol>
+      <button data-go="-1" aria-label="Bước trước">←</button>
+      <button data-play>Play</button>
+      <input type="range" min="0" value="0" aria-label="Bước">
+      <button data-go="1" aria-label="Bước tiếp">→</button>
+    </div>
+    <figcaption><span class="fig-n"></span>DNS chỉ tham gia ở bước hỏi đường ban đầu; khi đã cầm IP trong tay, dữ liệu đi thẳng tới Server.</figcaption>
+  </figure>
+
+  <section id="sec-ttl">
+    <div class="sec-head">
+      <p class="ve-label caps">Thí nghiệm tương tác</p>
+      <h2>Tại sao tờ giấy nhớ TTL vừa là ân nhân giúp web chạy nhanh, vừa là thủ phạm gây lỗi khi quán dời địa chỉ?</h2>
+    </div>
+    <p>Hãy bấm <b>1. Hỏi địa chỉ &amp; Đặt trà sữa</b> để điện thoại dán giấy nhớ 12 giây, sau đó bấm ngay <b>2. Chủ quán đột ngột dời sang Quận 3</b> khi đồng hồ chưa về 0 rồi đặt tiếp ly nữa để tận mắt thấy chuyện gì xảy ra!</p>
+
+    <figure id="fig-ttl-sim">
+      <div id="ttl-sim-controls"></div>
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 880 210" role="img" aria-label="Đồng hồ đếm ngược TTL và kết quả gọi quán cũ hay quán mới">
+          <rect id="ttl-note-box" class="box-ok" x="30" y="30" width="260" height="145" rx="8"/>
+          <text class="svg-h" x="160" y="62" text-anchor="middle">Giấy nhớ trên Điện thoại</text>
+          <text id="ttl-note-ip" class="svg-val" x="160" y="98" text-anchor="middle">Chưa có giấy nhớ</text>
+          <text id="ttl-note-timer" class="svg-m" x="160" y="132" text-anchor="middle">TTL còn lại: 0 giây</text>
+
+          <rect class="box-ok" id="ttl-dns-box" x="335" y="30" width="235" height="145" rx="8"/>
+          <text class="svg-h" x="452" y="62" text-anchor="middle">Sổ gốc Tổng đài DNS</text>
+          <text id="ttl-dns-ip" class="svg-val" x="452" y="98" text-anchor="middle">Quận 1 (.10)</text>
+          <text class="svg-m" x="452" y="132" text-anchor="middle">Luôn cập nhật tức thì</text>
+
+          <rect id="ttl-res-box" class="box-ok" x="615" y="30" width="235" height="145" rx="8"/>
+          <text class="svg-h" x="732" y="62" text-anchor="middle">Kết quả chuyến Shipper</text>
+          <text id="ttl-res-main" class="svg-val" x="732" y="98" text-anchor="middle">Đang chờ lệnh...</text>
+          <text id="ttl-res-sub" class="svg-m" x="732" y="132" text-anchor="middle">Bấm nút phía trên</text>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Chừng nào đồng hồ TTL trên giấy nhớ chưa đếm về 0, điện thoại sẽ không hỏi lại Sổ gốc Tổng đài DNS dù quán cũ đã đóng cửa.</figcaption>
+    </figure>
+  </section>
+</main>
+<script src="../assets/glossary.js"></script>
+<script>
+(function () {
+  var mount = document.getElementById("ttl-sim-controls");
+  if (!mount) return;
+  mount.innerHTML =
+    '<div class="sim-bar">' +
+      '<button type="button" class="primary" id="btn-order">► 1. Đặt trà sữa ngay</button>' +
+      '<button type="button" id="btn-move">⚡ 2. Quán Quận 1 cháy bếp → Dời sang Quận 3 (.20)</button>' +
+      '<button type="button" id="btn-clear">↺ Xóa giấy nhớ (Reset)</button>' +
+    '</div>';
+
+  var authIp = "Quận 1 (.10)";
+  var q1Alive = true;
+  var cachedIp = null;
+  var ttlLeft = 0;
+
+  function render() {
+    var noteBox = document.getElementById("ttl-note-box");
+    var resBox = document.getElementById("ttl-res-box");
+    document.getElementById("ttl-dns-ip").textContent = authIp;
+
+    if (ttlLeft > 0 && cachedIp) {
+      document.getElementById("ttl-note-ip").textContent = "Nhớ: " + cachedIp;
+      document.getElementById("ttl-note-timer").textContent = "TTL còn lại: " + ttlLeft + " giây";
+      noteBox.setAttribute("class", cachedIp !== authIp ? "box-warn" : "box-ok");
+    } else {
+      cachedIp = null;
+      document.getElementById("ttl-note-ip").textContent = "Giấy nhớ đã hết hạn";
+      document.getElementById("ttl-note-timer").textContent = "TTL còn lại: 0 giây";
+      noteBox.setAttribute("class", "box-ok");
+    }
+    if (!resBox.getAttribute("data-set")) {
+      resBox.setAttribute("class", "box-ok");
+    }
+  }
+
+  document.getElementById("btn-order").addEventListener("click", function () {
+    var resBox = document.getElementById("ttl-res-box");
+    resBox.setAttribute("data-set", "1");
+    if (ttlLeft <= 0 || !cachedIp) {
+      cachedIp = authIp;
+      ttlLeft = 12;
+      document.getElementById("ttl-res-main").textContent = "✓ Giao tới " + cachedIp;
+      document.getElementById("ttl-res-sub").textContent = "Vừa hỏi DNS & dán giấy 12s";
+      resBox.setAttribute("class", "box-ok");
+    } else {
+      if (cachedIp === "Quận 1 (.10)" && !q1Alive) {
+        document.getElementById("ttl-res-main").textContent = "✕ LỖI! Đâm vào bếp cháy";
+        document.getElementById("ttl-res-sub").textContent = "Vì tin giấy nhớ cũ (" + ttlLeft + "s)!";
+        resBox.setAttribute("class", "box-risk");
+      } else {
+        document.getElementById("ttl-res-main").textContent = "✓ Giao nhanh (" + cachedIp + ")";
+        document.getElementById("ttl-res-sub").textContent = "Đọc giấy nhớ (còn " + ttlLeft + "s)";
+        resBox.setAttribute("class", "box-ok");
+      }
+    }
+    render();
+  });
+
+  document.getElementById("btn-move").addEventListener("click", function () {
+    authIp = "Quận 3 (.20)";
+    q1Alive = false;
+    var resBox = document.getElementById("ttl-res-box");
+    resBox.setAttribute("data-set", "1");
+    document.getElementById("ttl-res-main").textContent = "Sổ DNS đã đổi sang .20!";
+    document.getElementById("ttl-res-sub").textContent = ttlLeft > 0 ? "Bấm Đặt trà sữa thử xem!" : "Giấy nhớ trống, an toàn";
+    resBox.setAttribute("class", "box-warn");
+    render();
+  });
+
+  document.getElementById("btn-clear").addEventListener("click", function () {
+    authIp = "Quận 1 (.10)";
+    q1Alive = true;
+    cachedIp = null;
+    ttlLeft = 0;
+    var resBox = document.getElementById("ttl-res-box");
+    resBox.removeAttribute("data-set");
+    document.getElementById("ttl-res-main").textContent = "Đã làm mới toàn bộ";
+    document.getElementById("ttl-res-sub").textContent = "Bấm nút 1 để thử lại";
+    resBox.setAttribute("class", "box-ok");
+    render();
+  });
+
+  setInterval(function () {
+    if (ttlLeft > 0) {
+      ttlLeft--;
+      render();
+    }
+  }, 1000);
+  render();
+})();
+</script>
+</body>
+</html>

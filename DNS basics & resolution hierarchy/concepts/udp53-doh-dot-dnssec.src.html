@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 7 · Cổng mạng (Port), UDP/53, DoH, DoT và chữ ký DNSSEC</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 860px; } }
+  .xray-btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px 16px;
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    margin-bottom: 12px;
+  }
+  .xray-btns button {
+    font: 600 12.5px var(--font-mono);
+    padding: 7px 12px;
+    border-radius: var(--r-1);
+    border: 1px solid var(--border-bright);
+    background: var(--bg);
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+  .xray-btns button[aria-pressed="true"] {
+    background: var(--accent-dim);
+    color: var(--text);
+    border-color: var(--accent);
+  }
+  .svg-h { fill: var(--text); font: 600 15px var(--font-body); }
+  .svg-m { fill: var(--text-dim); font: 500 14px var(--font-mono); }
+  .c-ok { fill: color-mix(in srgb, var(--ok) 18%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  .c-warn { fill: color-mix(in srgb, var(--warn) 18%, var(--surface)); stroke: var(--warn); stroke-width: 2; }
+  .c-risk { fill: color-mix(in srgb, var(--risk) 20%, var(--surface)); stroke: var(--risk); stroke-width: 2; }
+  @media print { .xray-btns { display: none; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="Các trang phụ giải thích thuật ngữ">
+    <a href="dns-ip-ttl.html">1. DNS &amp; TTL</a>
+    <a href="isp-stub-firewall.html">2. Stub, ISP &amp; Firewall</a>
+    <a href="bgp-anycast.html">3. BGP &amp; Anycast</a>
+    <a href="zone-apex-records.html">4. Zone Apex &amp; CNAME</a>
+    <a href="split-horizon-vpc.html">5. VPC &amp; Split-Horizon</a>
+    <a href="tcp-pool-k8s-pod.html">6. TCP Pool &amp; K8s Pod</a>
+    <a href="udp53-doh-dot-dnssec.html" aria-current="page">7. UDP/53, DoH &amp; DNSSEC</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-udp">
+    <p class="eyebrow">Trang phụ nền tảng 7 / 7 · Bưu thiếp trần, Xe bọc thép và Con dấu sáp</p>
+    <h1>DoH/DoT là <span class="num">khóa kín thùng xe</span> chống đọc trộm, còn DNSSEC là <span class="num">con dấu sáp chống giả</span> của chính chủ</h1>
+    <p class="lead">Và con số <b>53</b>, <b>853</b> hay <b>443</b> đi kèm phía sau chẳng qua là <b>số hiệu ô cửa giao nhận (Port)</b> để bảo vệ tòa nhà biết xe đó đang chở loại hàng gì!</p>
+  </header>
+
+  <div class="story-banner" id="sec-dot">
+    <span class="chip ok">Phân biệt 4 khái niệm không bao giờ nhầm nữa</span>
+    <p>• <b><a class="ve-term" href="udp53-doh-dot-dnssec.html#sec-udp" data-term="udp53">UDP/53</a>:</b> Tấm bưu thiếp không phong bì ném qua <b>Ô cửa số 53</b> — siêu nhanh (10 ms), nhưng kẻ gian ngồi cùng Wi-Fi đọc được hết và dễ dàng ném tờ giấy giả vào lừa bạn.<br>
+    • <b><a class="ve-term" href="udp53-doh-dot-dnssec.html#sec-dot" data-term="dot">DoT (Cổng 853)</a>:</b> Bỏ thư vào xe bọc thép khóa kín, đi vào <b>Làn đường riêng số 853</b> chuyên chở DNS. Trộm không đọc được, bảo vệ công ty vẫn quản lý được làn xe này.<br>
+    • <b><a class="ve-term" href="udp53-doh-dot-dnssec.html#sec-doh" data-term="doh">DoH (Cổng 443)</a>:</b> Cũng là xe bọc thép khóa kín, nhưng hóa trang giống hệt đoàn xe lướt web Facebook/YouTube ở <b>Cổng chung 443</b>. Trộm bó tay, nhưng bác bảo vệ công ty cũng không phân biệt nổi đâu là lướt web, đâu là virus đang lén hỏi đường!<br>
+    • <b><a class="ve-term" href="udp53-doh-dot-dnssec.html#sec-dnssec" data-term="dnssec">DNSSEC</a>:</b> Không che giấu chữ trên giấy, mà là <b>con dấu sáp mật mã</b> của chính chủ ngân hàng đóng lên tờ kết quả để không một ai (kể cả nhân viên bưu điện) tráo được số nhà giả!</p>
+  </div>
+
+  <section id="sec-doh">
+    <div class="sec-head">
+      <p class="ve-label caps">Máy soi X-Quang tương tác</p>
+      <h2>Bấm chọn từng giao thức để xem Kẻ trộm Wi-Fi và Bác bảo vệ công ty nhìn thấy gì</h2>
+    </div>
+
+    <figure id="fig-xray">
+      <div id="xray-mount"></div>
+      <div class="frame" id="sec-dnssec">
+        <svg class="ve-svg" viewBox="0 0 880 245" role="img" aria-label="Máy soi X-quang so sánh góc nhìn của kẻ nghe lén Wi-Fi, bảo vệ Firewall công ty và khả năng chống giả mạo nguồn gốc">
+          <g id="xray-layer"></g>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Muốn vừa chống nghe lén Wi-Fi vừa chống giả mạo từ gốc thì phải kết hợp cả hai: ống mã hóa (DoH/DoT) + chữ ký gốc (DNSSEC).</figcaption>
+    </figure>
+  </section>
+</main>
+<script src="../assets/glossary.js"></script>
+<script>
+(function () {
+  var mount = document.getElementById("xray-mount");
+  var layer = document.getElementById("xray-layer");
+  if (!mount || !layer) return;
+
+  var MODES = {
+    udp: {
+      label: "1. UDP/53 cổ điển",
+      hackerCls: "c-risk",
+      hackerT1: "Đọc rõ: nganhang.vn!",
+      hackerT2: "Dễ tráo IP lừa đảo",
+      fwCls: "c-ok",
+      fwT1: "Soi rõ 100% ở cửa 53",
+      fwT2: "Chặn web độc dễ dàng",
+      authCls: "c-risk",
+      authT1: "Không có dấu sáp",
+      authT2: "Tốc độ: 10 ms (Nhanh nhất)"
+    },
+    dot: {
+      label: "2. DoT (Cổng 853)",
+      hackerCls: "c-ok",
+      hackerT1: "Mù tịt (Đã khóa TLS)",
+      hackerT2: "Không tráo ở Wi-Fi được",
+      fwCls: "c-ok",
+      fwT1: "Nhận ra làn riêng 853",
+      fwT2: "Dễ ép dùng tổng đài cty",
+      authCls: "c-warn",
+      authT1: "Chưa có dấu sáp gốc",
+      authT2: "Mở mới: ~38 ms (Ống ấm: 11 ms)"
+    },
+    doh: {
+      label: "3. DoH (Cổng Web 443)",
+      hackerCls: "c-ok",
+      hackerT1: "Mù tịt (Ẩn trong HTTPS)",
+      hackerT2: "Không biết đang hỏi DNS",
+      fwCls: "c-risk",
+      fwT1: "✕ Bảo vệ bị MÙ theo!",
+      fwT2: "Lẫn vào dòng xe Web 443",
+      authCls: "c-warn",
+      authT1: "Chưa có dấu sáp gốc",
+      authT2: "Mở mới: ~42 ms (Ống ấm: 12 ms)"
+    },
+    both: {
+      label: "4. DoH/DoT nội bộ + DNSSEC",
+      hackerCls: "c-ok",
+      hackerT1: "Mù tịt 100%",
+      hackerT2: "Chống nghe lén tuyệt đối",
+      fwCls: "c-ok",
+      fwT1: "✓ Đi qua Tổng đài công ty",
+      fwT2: "Bảo vệ kiểm soát trọn vẹn",
+      authCls: "c-ok",
+      authT1: "✓ Có dấu sáp DNSSEC",
+      authT2: "Chống tráo số nhà toàn trình"
+    }
+  };
+
+  mount.innerHTML =
+    '<div class="xray-btns">' +
+      '<button type="button" data-m="udp" aria-pressed="true">1. UDP/53 (Bưu thiếp trần)</button>' +
+      '<button type="button" data-m="dot" aria-pressed="false">2. DoT 853 (Xe bọc thép làn riêng)</button>' +
+      '<button type="button" data-m="doh" aria-pressed="false">3. Public DoH 443 (Ẩn vào Web)</button>' +
+      '<button type="button" data-m="both" aria-pressed="false">4. DoT/DoH Nội bộ + DNSSEC</button>' +
+    '</div>';
+
+  function render(key) {
+    var d = MODES[key];
+    layer.innerHTML =
+      '<rect class="' + d.hackerCls + '" x="25" y="30" width="260" height="180" rx="8"/>' +
+      '<text class="svg-h" x="155" y="68" text-anchor="middle">Kẻ trộm cùng quán Wi-Fi</text>' +
+      '<text class="svg-h" x="155" y="114" text-anchor="middle">' + d.hackerT1 + '</text>' +
+      '<text class="svg-m" x="155" y="152" text-anchor="middle">' + d.hackerT2 + '</text>' +
+
+      '<rect class="' + d.fwCls + '" x="310" y="30" width="260" height="180" rx="8"/>' +
+      '<text class="svg-h" x="440" y="68" text-anchor="middle">Bác bảo vệ cổng Công ty</text>' +
+      '<text class="svg-h" x="440" y="114" text-anchor="middle">' + d.fwT1 + '</text>' +
+      '<text class="svg-m" x="440" y="152" text-anchor="middle">' + d.fwT2 + '</text>' +
+
+      '<rect class="' + d.authCls + '" x="595" y="30" width="260" height="180" rx="8"/>' +
+      '<text class="svg-h" x="725" y="68" text-anchor="middle">Kiểm chứng chính chủ</text>' +
+      '<text class="svg-h" x="725" y="114" text-anchor="middle">' + d.authT1 + '</text>' +
+      '<text class="svg-m" x="725" y="152" text-anchor="middle">' + d.authT2 + '</text>';
+  }
+
+  var btns = mount.querySelectorAll("button[data-m]");
+  for (var i = 0; i < btns.length; i++) {
+    btns[i].addEventListener("click", function () {
+      var k = this.getAttribute("data-m");
+      for (var j = 0; j < btns.length; j++) {
+        btns[j].setAttribute("aria-pressed", btns[j] === this ? "true" : "false");
+      }
+      render(k);
+    });
+  }
+  render("udp");
+})();
+</script>
+</body>
+</html>

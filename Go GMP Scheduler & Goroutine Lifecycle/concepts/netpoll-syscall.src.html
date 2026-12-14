@@ -1,0 +1,553 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 4 · Netpoll và Blocking Syscall: vì sao chờ mạng thì rẻ, còn chờ đĩa/cgo thì đẻ thread</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .vkey-box {
+    background: var(--surface);
+    border: 1.5px solid var(--border-bright);
+    border-radius: var(--r-2);
+    padding: var(--s-4);
+    margin: var(--s-4) 0;
+  }
+  .vkey-box p { margin: var(--s-2) 0 0 0; max-width: 72ch; }
+  .live-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-3);
+    align-items: center;
+    padding: var(--s-3) var(--s-4);
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    margin-bottom: var(--s-3);
+  }
+  .live-controls label {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-1);
+    font: 500 var(--t-small) var(--font-mono);
+    color: var(--text-dim);
+    min-width: 200px;
+    flex: 1;
+  }
+  .live-controls label span.val-readout { color: var(--text); font-weight: 700; }
+  .live-controls input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .live-controls button {
+    font: 600 var(--t-small) var(--font-mono);
+    padding: var(--s-2) var(--s-3);
+    border-radius: var(--r-1);
+    border: 1px solid var(--border-bright);
+    background: var(--bg);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .live-controls button.primary { background: var(--accent-dim); border-color: var(--accent); }
+  .live-controls button[aria-pressed="true"] { background: var(--accent-dim); border-color: var(--accent); }
+  .svg-h { fill: var(--text); font: 600 15px var(--font-body); }
+  .svg-m { fill: var(--text-dim); font: 500 14px var(--font-mono); }
+  .svg-val { fill: var(--text); font: 700 16px var(--font-mono); }
+  .svg-big { fill: var(--text); font: 700 30px var(--font-mono); }
+  .box-ok { fill: color-mix(in srgb, var(--ok) 16%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  .box-warn { fill: color-mix(in srgb, var(--warn) 18%, var(--surface)); stroke: var(--warn); stroke-width: 2; }
+  .box-risk { fill: color-mix(in srgb, var(--risk) 20%, var(--surface)); stroke: var(--risk); stroke-width: 2; }
+  .box-plain { fill: var(--surface); stroke: var(--border-bright); stroke-width: 1.5; }
+  .chef { fill: var(--accent); }
+  .lbl-end { text-anchor: end; }
+  .lbl-start { text-anchor: start; }
+  .answer-box {
+    border-left: 4px solid var(--accent);
+    background: var(--surface);
+    padding: var(--s-3) var(--s-4);
+    border-radius: var(--r-1);
+    margin: var(--s-4) 0;
+  }
+  .answer-box ul { margin: var(--s-2) 0 0 var(--s-4); }
+  details { margin: var(--s-3) 0; }
+  pre { overflow-x: auto; padding: var(--s-3); background: var(--surface); border: 1px solid var(--border-bright); border-radius: var(--r-1); }
+  @media print { .live-controls { display: none; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="Các trang phụ giải thích thuật ngữ">
+    <a href="g-m-p.html">1. G-M-P</a>
+    <a href="run-queues.html">2. Hàng đợi</a>
+    <a href="stack-context-switch.html">3. Stack &amp; Context switch</a>
+    <a href="netpoll-syscall.html" aria-current="page">4. Netpoll &amp; Syscall</a>
+    <a href="gomaxprocs-cfs.html">5. GOMAXPROCS &amp; CFS</a>
+    <a href="channel-leak.html">6. Leak &amp; Channel</a>
+    <a href="preemption-stw.html">7. Preemption &amp; STW</a>
+    <a href="cgo-lockosthread.html">8. cgo &amp; LockOSThread</a>
+    <a href="worker-pool-backpressure.html">9. Worker pool</a>
+  </nav>
+</div>
+<main>
+  <header>
+    <p class="eyebrow">Trang phụ gốc rễ 4 / 9 · Dành cho người mới bắt đầu</p>
+    <h1>Chờ <span class="num">hàng ship về</span> thì dán đơn lên bảng, còn bị <span class="num">gọi đi khuân kho lạnh</span> thì mất cả một đầu bếp</h1>
+    <p class="lead">Cả hai đều là "phải chờ". Nhưng chờ mạng chỉ tốn một tờ phiếu nằm trên bảng, còn chờ một lời gọi hệ thống chặn thì một đầu bếp thật (thread) đứng chết lặng. Trang này giải thích vì sao, và vì sao đó là gốc của câu Q3.</p>
+  </header>
+
+  <div class="story-banner">
+    <span class="chip info">Câu chuyện nhà hàng Bếp Go</span>
+    <p>Khách gọi món gà, nhưng nguyên liệu chưa ship tới. Đầu bếp (<a class="ve-term" href="netpoll-syscall.html#sec-handoff" data-term="m-thread">M</a>) có hai cách. Cách 1: dán tờ phiếu (<a class="ve-term" href="g-m-p.html#sec-g" data-term="goroutine">goroutine</a>) lên bảng "đang chờ hàng ship", đi nấu phiếu khác; hàng về thì nhân viên bấm chuông. Cách 2: bị quản kho gọi "ra kho lạnh khuân thùng này đã", đầu bếp bỏ cả dụng cụ đi và không làm gì khác được cho tới khi khuân xong. Cách 1 là <b>netpoll</b>. Cách 2 là <b>blocking syscall</b>.</p>
+  </div>
+
+  <section id="sec-netpoll">
+    <div class="sec-head">
+      <p class="ve-label caps">Cách 1 · Chờ mạng</p>
+      <h2>Netpoll: goroutine đọc socket mà chưa có dữ liệu thì làm gì, và vì sao không thread nào bị chặn?</h2>
+    </div>
+    <p>Mạng nói chuyện qua <b>socket</b> (một "đường ống" mà chương trình đọc/ghi byte). Go cài mọi socket ở chế độ <b>non-blocking</b>: nếu bạn gọi <code>read()</code> mà chưa có byte nào, kernel không bắt bạn đứng chờ mà trả ngay lỗi <code>EAGAIN</code> ("chưa có, quay lại sau"). Go runtime bắt lỗi đó và gọi <code>gopark</code>: đưa phiếu vào trạng thái <i>waiting</i> rồi dán lên <a class="ve-term" href="netpoll-syscall.html#sec-netpoll" data-term="netpoll">netpoller</a>. Netpoller dùng <b>epoll</b> của Linux, một cái chuông của kernel: "đăng ký 100.000 socket một lần, khi socket nào có dữ liệu thì tôi báo".</p>
+
+    <div class="vkey-box">
+      <span class="chip warn">Chìa khóa thị giác Q3 · vế 1</span>
+      <p><b>Netpoll = dán phiếu lên bảng chờ hàng, đầu bếp đi nấu món khác. Không ai đứng chờ.</b> Chi phí chờ chỉ là một tờ phiếu (~2KB), không phải một đầu bếp (~MB).</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-netpoll">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 900 390" role="img" aria-label="6 bước: goroutine đọc socket nhận EAGAIN, bị park lên netpoller, M chạy goroutine khác, epoll báo sẵn sàng, goroutine được ready vào khay rồi chạy tiếp">
+          <path class="ve-e" data-s="1" d="M250 95H620"/>
+          <text class="ve-el" x="435" y="79" data-s="1">2. gopark: dán phiếu G7 lên bảng</text>
+
+          <path class="ve-e is-hot" data-s="3" d="M745 260V140"/>
+          <text class="ve-el lbl-end" x="736" y="205" data-s="3">4. epoll báo: fd 9 sẵn sàng</text>
+
+          <path class="ve-e is-hot" data-s="4" d="M620 120H460V260"/>
+          <text class="ve-el lbl-start" x="469" y="175" data-s="4">5. ready: G7 vào khay</text>
+
+          <path class="ve-e" data-s="5" d="M350 310H250"/>
+          <text class="ve-el" x="300" y="294" data-s="5">6. lấy G7</text>
+
+          <circle class="ve-tok" data-s="1" r="6" style="offset-path: path('M250 95H620'); --dur: 1000ms"/>
+          <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M745 260V140'); --dur: 900ms"/>
+          <circle class="ve-tok" data-s="4" r="6" style="offset-path: path('M620 120H460V260'); --dur: 1000ms"/>
+          <circle class="ve-tok" data-s="5" r="6" style="offset-path: path('M350 310H250'); --dur: 800ms"/>
+
+          <g class="ve-n is-key" data-s="0 1 2 3 4 5">
+            <rect class="sh" x="30" y="50" width="220" height="90" rx="6"/>
+            <text x="140" y="82">Phiếu G7 (goroutine)</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="140" y="112">read() → EAGAIN</text>
+              <text class="sub" data-s="1" x="140" y="112">trạng thái: waiting</text>
+              <text class="sub" data-s="4" x="140" y="112">trạng thái: runnable</text>
+              <text class="sub" data-s="5" x="140" y="112">trạng thái: running</text>
+            </g>
+          </g>
+
+          <g class="ve-n" data-s="0 1 2 3 4 5">
+            <rect class="sh" x="620" y="50" width="250" height="90" rx="6"/>
+            <text x="745" y="82">Netpoller (bảng epoll)</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="745" y="112">bảng chờ: trống</text>
+              <text class="sub" data-s="1" x="745" y="112">bảng chờ: G7 (fd 9)</text>
+              <text class="sub" data-s="3" x="745" y="112">fd 9: SẴN SÀNG</text>
+              <text class="sub" data-s="4" x="745" y="112">bảng chờ: trống</text>
+            </g>
+          </g>
+
+          <g class="ve-n is-key" data-s="0 1 2 3 4 5">
+            <rect class="sh" x="30" y="260" width="220" height="100" rx="6"/>
+            <text x="140" y="294">M1 + quầy P0</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="140" y="324">đang nấu G7</text>
+              <text class="sub" data-s="1" x="140" y="324">G7 đã park, P0 còn</text>
+              <text class="sub" data-s="2" x="140" y="324">nấu G8, KHÔNG kẹt</text>
+              <text class="sub" data-s="3" x="140" y="324">G8 xong, nấu G9</text>
+              <text class="sub" data-s="5" x="140" y="324">nấu tiếp G7 (có data)</text>
+            </g>
+          </g>
+
+          <g class="ve-n" data-s="0 1 2 3 4 5">
+            <rect class="sh" x="350" y="260" width="220" height="100" rx="6"/>
+            <text x="460" y="294">Khay đơn của P0</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="460" y="324">còn G8, G9</text>
+              <text class="sub" data-s="4" x="460" y="324">G8, G9, G7 (G7 cuối)</text>
+              <text class="sub" data-s="5" x="460" y="324">G7 được lấy ra</text>
+            </g>
+          </g>
+
+          <g class="ve-n" data-s="0 1 2 3 4 5">
+            <rect class="sh" x="620" y="260" width="250" height="100" rx="6"/>
+            <text x="745" y="294">Mạng (card mạng NIC)</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="745" y="324">chưa có byte nào</text>
+              <text class="sub" data-s="3" x="745" y="324">byte về tới fd 9</text>
+              <text class="sub" data-s="4" x="745" y="324">đã báo xong</text>
+            </g>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/6">Bước 1 — G7 gọi <code>read()</code> trên socket fd 9. Chưa có byte nào nên kernel trả ngay <code>EAGAIN</code>. Thread M1 KHÔNG bị chặn, nó vẫn tự do.</li>
+          <li data-n="2/6">Bước 2 — Runtime gọi <code>gopark</code>: G7 chuyển sang <i>waiting</i> và được ghi lên netpoller (fd 9 ↔ G7). Tờ phiếu rời khỏi tay đầu bếp, chỉ chiếm ~2KB trên bảng.</li>
+          <li data-n="3/6">Bước 3 — M1 giữ nguyên quầy P0 và lấy phiếu G8 trong khay ra nấu. Không có thread nào đứng chờ mạng. Hàng nghìn phiếu khác có thể cùng nằm trên bảng.</li>
+          <li data-n="4/6">Bước 4 — Byte về card mạng; kernel (epoll) đánh dấu fd 9 sẵn sàng. Chưa ai nhấc phiếu, chuông mới kêu lên bảng.</li>
+          <li data-n="5/6">Bước 5 — Khi P0 hết việc (findRunnable) hoặc sysmon thấy lâu chưa poll (&gt;10ms), <code>netpoll()</code> được gọi, lấy G7 ra và <code>ready</code>: G7 thành <i>runnable</i>, xếp vào khay.</li>
+          <li data-n="6/6">Bước 6 — Tới lượt, M1 lấy G7 ra nấu. Lần <code>read()</code> thứ hai có dữ liệu, G7 chạy tiếp như chưa từng bị gián đoạn.</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Chờ socket = tờ phiếu nằm trên bảng. Số thread (đầu bếp) không đổi, dù có 100.000 phiếu đang chờ.</figcaption>
+    </figure>
+  </section>
+
+  <section id="sec-syscall">
+    <div class="sec-head">
+      <p class="ve-label caps">Cách 2 · Chờ kernel làm việc chặn</p>
+      <h2>Blocking syscall / cgo: đầu bếp bị gọi đi khuân kho lạnh, thì quầy bếp có bị bỏ không?</h2>
+    </div>
+    <p>Không phải việc gì cũng có "chuông epoll". Đọc/ghi <b>file thường trên đĩa</b> không dùng được epoll, và code C gọi qua <a class="ve-term" href="cgo-lockosthread.html#sec-cgo" data-term="cgo">cgo</a> thì Go không nhìn vào trong được. Những lời gọi này là <a class="ve-term" href="netpoll-syscall.html#sec-syscall" data-term="syscall-block">blocking syscall</a>: <b>thread gọi nó bị kernel giữ lại</b>, kẹt cùng phiếu đang cầm, cho tới khi kernel trả kết quả. Đầu bếp đó không nấu được món nào khác.</p>
+    <p>Chuyện gì xảy ra với <b>quầy P</b> (chứa khay đơn)? Nếu quầy cứ gắn với đầu bếp đang kẹt, 3 phiếu còn lại trong khay phải chờ, trong khi quầy bếp lò tắt (minh họa: kẹt 5 ms thì 3 phiếu chờ thêm 5 ms vô ích). Go chống chuyện đó bằng <b>handoff</b> (xem hình), kiểm tra bởi sysmon.</p>
+
+    <div class="vkey-box">
+      <span class="chip warn">Chìa khóa thị giác Q3 · vế 2</span>
+      <p><b>Đầu bếp bị gọi đi khuân kho lạnh thì mất luôn 1 người. Quản lý đi tuần (sysmon) thấy quầy bỏ không mà khay còn đơn thì giao nguyên quầy + khay cho đầu bếp dự bị.</b> Số đầu bếp tăng theo số người đang bị kẹt.</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-syscall">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 900 470" role="img" aria-label="7 bước: M1 gọi syscall chặn, P0 sang trạng thái syscall, sysmon tuần tra retake, handoffp giao P0 cho M2, syscall xong M1 không lấy lại được P nên G9 vào global queue">
+          <path class="ve-e" data-s="1 2" d="M230 100H370"/>
+          <text class="ve-el" x="300" y="84" data-s="1 2">1. entersyscall</text>
+
+          <path class="ve-e is-hot" data-s="5" d="M370 140H230"/>
+          <text class="ve-el" x="300" y="162" data-s="5">5. exitsyscall</text>
+
+          <path class="ve-e" data-s="2 3" d="M370 330H230"/>
+          <text class="ve-el" x="300" y="314" data-s="2 3">3. xem P0</text>
+
+          <path class="ve-e is-hot" data-s="4" d="M130 390V425H775V390"/>
+          <text class="ve-el" x="450" y="416" data-s="4">4. handoffp: giao nguyên P0 cho M2</text>
+
+          <path class="ve-e is-hot" data-s="6" d="M130 70V34H775V70"/>
+          <text class="ve-el" x="450" y="25" data-s="6">7. không có P rảnh: G9 vào global queue</text>
+
+          <circle class="ve-tok" data-s="1" r="6" style="offset-path: path('M230 100H370'); --dur: 900ms"/>
+          <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M370 330H230'); --dur: 900ms"/>
+          <circle class="ve-tok" data-s="4" r="6" style="offset-path: path('M130 390V425H775V390'); --dur: 1300ms"/>
+          <circle class="ve-tok" data-s="5" r="6" style="offset-path: path('M370 140H230'); --dur: 900ms"/>
+          <circle class="ve-tok" data-s="6" r="6" style="offset-path: path('M130 70V34H775V70'); --dur: 1300ms"/>
+
+          <g class="ve-n is-key" data-s="0 1 2 3 4 5 6">
+            <rect class="sh" x="30" y="70" width="200" height="110" rx="6"/>
+            <text x="130" y="102">M1 (thread) + G9</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="130" y="132">nấu G9</text>
+              <text class="sub" data-s="1" x="130" y="132">G9 gọi read(file)</text>
+              <text class="sub" data-s="2" x="130" y="132">KẸT trong kernel</text>
+              <text class="sub" data-s="5" x="130" y="132">syscall xong, xin P</text>
+              <text class="sub" data-s="6" x="130" y="132">M1 đi ngủ (park)</text>
+            </g>
+          </g>
+
+          <g class="ve-n" data-s="0 1 2 3 4 5 6">
+            <rect class="sh" x="370" y="70" width="200" height="110" rx="6"/>
+            <text x="470" y="102">Kernel (kho lạnh)</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="470" y="132">rảnh</text>
+              <text class="sub" data-s="1" x="470" y="132">đang đọc đĩa...</text>
+              <text class="sub" data-s="5" x="470" y="132">đĩa trả xong</text>
+            </g>
+          </g>
+
+          <g class="ve-n" data-s="0 1 2 3 4 5 6">
+            <rect class="sh" x="680" y="70" width="190" height="110" rx="6"/>
+            <text x="775" y="102">Global queue</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="775" y="132">trống</text>
+              <text class="sub" data-s="6" x="775" y="132">G9 chờ ở đây</text>
+            </g>
+          </g>
+
+          <g class="ve-n is-key" data-s="0 1 2 3 4 5 6">
+            <rect class="sh" x="30" y="280" width="200" height="110" rx="6"/>
+            <text x="130" y="312">Quầy P0</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="130" y="342">_Prunning</text>
+              <text class="sub" data-s="1" x="130" y="342">_Psyscall (còn gắn M1)</text>
+              <text class="sub" data-s="3" x="130" y="342">bị retake</text>
+              <text class="sub" data-s="4" x="130" y="342">_Prunning (của M2)</text>
+              <text class="sub" data-s="5" x="130" y="342">M1 xin: P0 đang bận</text>
+            </g>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="130" y="368">khay: G10, G11</text>
+              <text class="sub" data-s="4" x="130" y="368">khay: G11 · nấu G10</text>
+            </g>
+          </g>
+
+          <g class="ve-n" data-s="0 1 2 3 4 5 6">
+            <rect class="sh" x="370" y="280" width="200" height="110" rx="6"/>
+            <text x="470" y="312">sysmon (không P)</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="0" x="470" y="342">ngủ ~20µs</text>
+              <text class="sub" data-s="2" x="470" y="342">tỉnh: P0 đang syscall</text>
+              <text class="sub" data-s="3" x="470" y="342">khay còn việc: retake</text>
+              <text class="sub" data-s="4" x="470" y="342">đi ngủ tiếp</text>
+            </g>
+          </g>
+
+          <g class="ve-n" data-s="4 5 6">
+            <rect class="sh" x="680" y="280" width="190" height="110" rx="6"/>
+            <text x="775" y="312">M2 (thread dự bị)</text>
+            <g class="ve-vals">
+              <text class="sub" data-s="4" x="775" y="342">nhận P0, nấu G10</text>
+            </g>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/7">Bước 1 — Trạng thái bình thường: M1 đứng ở quầy P0 nấu G9; khay còn G10, G11. sysmon (quản lý đi tuần) ngủ giữa các lần tuần tra.</li>
+          <li data-n="2/7">Bước 2 — G9 gọi <code>read()</code> lên file đĩa. Runtime gọi <code>entersyscall</code>: P0 chuyển sang <code>_Psyscall</code> (vẫn dán nhãn thuộc M1), M1 chui vào kernel cùng G9.</li>
+          <li data-n="3/7">Bước 3 — M1 kẹt trong kernel. sysmon, tỉnh dậy sau ~20µs, đi một vòng và thấy P0 đang ở <code>_Psyscall</code> mà không ai nấu gì.</li>
+          <li data-n="4/7">Bước 4 — sysmon <code>retake</code> P0: điều kiện là P0 ở syscall quá một nhịp tuần tra (≥20µs) VÀ khay còn việc (G10, G11) hoặc không có M/P rảnh nào khác. Cả hai đúng nên nó giật quyền P0 khỏi M1.</li>
+          <li data-n="5/7">Bước 5 — <code>handoffp</code>: tìm một M rảnh hoặc tạo M mới (M2 = thread mới, tốn ~chục µs). P0 cùng khay giao nguyên cho M2, M2 nấu G10. Quầy hoạt động lại dù M1 vẫn kẹt.</li>
+          <li data-n="6/7">Bước 6 — Syscall xong, M1 gọi <code>exitsyscall</code>. Đường nhanh: nếu P0 chưa bị retake, lấy lại ngay. Ở đây P0 đã thuộc M2, nên M1 thử tìm P rảnh khác và không có.</li>
+          <li data-n="7/7">Bước 7 — M1 không có quầy để đứng nên đặt G9 vào global queue (ai rảnh sẽ lấy) rồi đi ngủ. Thread M1 vẫn tồn tại và được dùng lại cho lần handoff sau. Vì vậy thread chỉ tăng khi nhiều syscall chặn cùng lúc.</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Chuỗi: entersyscall → P ở trạng thái syscall → sysmon retake → handoffp cho M mới → exitsyscall lấy lại P hoặc ném G vào global queue.</figcaption>
+    </figure>
+  </section>
+
+  <section id="sec-handoff">
+    <div class="sec-head">
+      <p class="ve-label caps">Thí nghiệm tương tác</p>
+      <h2>Bấm thử: 100 khách đọc socket khác gì 100 khách gọi syscall chặn?</h2>
+    </div>
+    <p>Nhà hàng có 4 quầy (<a class="ve-term" href="g-m-p.html#sec-p" data-term="p-processor">P</a>, tức <a class="ve-term" href="gomaxprocs-cfs.html#sec-gomaxprocs" data-term="gomaxprocs">GOMAXPROCS</a>=4) và luôn còn việc CPU để nấu. Bấm nút để thêm khách, xem 3 con số: <b>thread (đầu bếp)</b>, <b>quầy nấu/rảnh/kẹt</b>, <b>phiếu đang nằm trên bảng</b>. Bật/tắt "còn nhiều phiếu trong khay" để thấy khi nào handoff mới xảy ra. Mô hình đơn giản hóa (minh họa / illustrative): thread cơ bản = 4 M + 1 sysmon = 5; mỗi syscall chặn kéo dài chiếm đúng 1 thread.</p>
+
+    <figure id="fig-sim">
+      <div id="sim-mount"></div>
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 880 300" role="img" aria-label="Số thread, trạng thái 4 quầy và số phiếu chờ trên netpoll thay đổi theo số khách đọc socket hoặc gọi syscall chặn">
+          <rect id="sim-box-threads" class="box-ok" x="20" y="20" width="270" height="260" rx="8"/>
+          <text class="svg-h" x="155" y="50" text-anchor="middle">Đầu bếp (thread OS)</text>
+          <text id="sim-threads" class="svg-big" x="155" y="92" text-anchor="middle">5</text>
+          <g id="sim-chefs"></g>
+          <text id="sim-chef-more" class="svg-m" x="155" y="236" text-anchor="middle"></text>
+          <text id="sim-limit" class="svg-m" x="155" y="262" text-anchor="middle">giới hạn mặc định: 10000</text>
+
+          <rect id="sim-box-p" class="box-ok" x="320" y="20" width="270" height="260" rx="8"/>
+          <text class="svg-h" x="455" y="50" text-anchor="middle">4 quầy bếp (P)</text>
+          <g id="sim-ps"></g>
+          <text id="sim-p-sum" class="svg-m" x="455" y="170" text-anchor="middle">nấu 4 · rảnh 0 · kẹt 0</text>
+          <text id="sim-p-note" class="svg-m" x="455" y="206" text-anchor="middle"></text>
+          <text id="sim-p-note2" class="svg-m" x="455" y="232" text-anchor="middle"></text>
+
+          <rect class="box-plain" x="620" y="20" width="240" height="260" rx="8"/>
+          <text class="svg-h" x="740" y="50" text-anchor="middle">Bảng netpoll (phiếu chờ)</text>
+          <text id="sim-parked" class="svg-big" x="740" y="92" text-anchor="middle">0</text>
+          <text id="sim-parked-mem" class="svg-m" x="740" y="132" text-anchor="middle">~0 KB (2KB/phiếu)</text>
+          <text id="sim-blocked" class="svg-val" x="740" y="190" text-anchor="middle">syscall đang kẹt: 0</text>
+          <text id="sim-blocked-note" class="svg-m" x="740" y="222" text-anchor="middle"></text>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Thread chỉ phình khi bấm "syscall chặn". Phiếu chờ socket tăng bao nhiêu thì số thread vẫn đứng yên.</figcaption>
+    </figure>
+
+    <h3>Vì sao thread chỉ tăng ở chế độ syscall? (hỏi "tại sao" tại chỗ)</h3>
+    <ul>
+      <li><b>Socket:</b> chờ xong sẽ có chuông epoll. Phiếu bị đưa khỏi đầu bếp, đầu bếp nấu phiếu khác. 5.000 phiếu chờ = 5.000 × ~2KB ≈ 10MB trên bảng (minh họa), và vẫn đúng 5 thread.</li>
+      <li><b>Syscall chặn:</b> thread bị kernel giữ. Quầy phải giao cho đầu bếp khác bằng <a class="ve-term" href="netpoll-syscall.html#sec-handoff" data-term="handoffp">handoffp</a>; mà đầu bếp khác không có sẵn thì phải tạo thread mới. 5.000 syscall kẹt cùng lúc = 5.000 thread, mỗi cái tốn vài chục KB kernel + stack (cỡ MB địa chỉ ảo), nên rất đắt.</li>
+      <li><b>Handoff chỉ xảy ra khi đáng:</b> nếu khay trống và còn quầy rảnh, retake bỏ qua (giao quầy cho ai? không có việc). Vì thế bật "ít phiếu" thì thread không tăng nhưng quầy bị "kẹt" thật sự.</li>
+    </ul>
+  </section>
+
+  <section id="sec-sysmon">
+    <div class="sec-head">
+      <p class="ve-label caps">Quản lý đi tuần</p>
+      <h2><a class="ve-term" href="netpoll-syscall.html#sec-sysmon" data-term="sysmon">sysmon</a> là gì, vì sao nó phải chạy không cần quầy (P), và giới hạn 10.000 thread để làm gì?</h2>
+    </div>
+    <p><b>sysmon</b> (system monitor) là một thread đặc biệt của Go runtime, chạy một vòng lặp vô hạn trên thread riêng và <b>không giữ P</b>. Mỗi vòng nó ngủ rồi dậy kiểm tra: ngủ ~20µs, nếu nhiều vòng liền chẳng có gì để làm thì tăng dần (nhân đôi) tới tối đa 10ms để khỏi tốn CPU. Việc nó làm: (1) <code>retake</code> P kẹt syscall (đã thấy ở trên); (2) nếu một goroutine chạy &gt;10ms một mạch thì nhắc nó nhường (preemption, xem trang 7); (3) nếu &gt;10ms chưa ai poll mạng thì tự gọi <code>netpoll()</code>; (4) vài việc nền khác của GC.</p>
+    <p><b>Vì sao không cần P?</b> Lý do cơ chế: sysmon sinh ra để cứu tình huống mà <b>mọi P đều bị chiếm</b> (cả 4 quầy kẹt syscall, hoặc 4 phiếu chạy vòng lặp mãi). Nếu nó cần một P mới chạy được, thì khi cả 4 P đều bị chiếm, quản lý cũng bị nhốt ngoài cửa: không ai retake, không ai handoff, cả nhà hàng đứng im vĩnh viễn. Vì vậy nó đứng ngoài hệ thống quầy: một thread thường, thuộc "tầng dưới" (nó cố tình không đụng tới khay hay mcache của ai).</p>
+    <div class="vkey-box">
+      <span class="chip warn">Chìa khóa thị giác sysmon</span>
+      <p><b>sysmon = quản lý không đứng quầy, đi tuần vòng quanh mọi quầy.</b> Nếu quản lý phải đứng quầy mới tuần được, thì khi mọi quầy kẹt sẽ không ai tuần.</p>
+    </div>
+    <p><b>Giới hạn 10.000 thread (<code>debug.SetMaxThreads</code>, mặc định 10000):</b> mỗi M là một thread OS thật. Nếu số thread vượt ngưỡng, runtime tự kết liễu cả chương trình: <code>fatal error: thread exhaustion</code>, process sập, mọi khách đang phục vụ mất kết nối. Đó là cầu dao bảo vệ trước khi thread ăn hết RAM/PID của máy. Ví dụ (minh họa): server mở 12.000 request cùng lúc, mỗi request gọi cgo/syscall chặn 50ms; trên 10.000 thread kẹt cùng lúc là sập. Cách tránh: giới hạn số lời gọi chặn đồng thời bằng semaphore (trang 9).</p>
+  </section>
+
+  <section id="sec-compare">
+    <div class="sec-head">
+      <p class="ve-label caps">Đối chiếu</p>
+      <h2>Bảng so sánh hai cơ chế</h2>
+    </div>
+    <table>
+      <thead>
+        <tr><th>Tiêu chí</th><th>Netpoll (đọc socket)</th><th>Blocking syscall / cgo</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Nhà hàng</td><td>Dán phiếu lên bảng chờ hàng ship</td><td>Đầu bếp bị gọi đi khuân kho lạnh</td></tr>
+        <tr><td>Ai bị chặn?</td><td>Chỉ goroutine (phiếu); không thread nào</td><td>Cả thread M kẹt cùng goroutine</td></tr>
+        <tr><td>Quầy P</td><td>Vẫn ở tay M, M nấu phiếu khác ngay</td><td>_Psyscall, sau ≥20µs sysmon có thể handoffp</td></tr>
+        <tr><td>Ai đánh thức?</td><td>epoll (chuông kernel) → netpoll() → ready</td><td>Kernel trả về → exitsyscall</td></tr>
+        <tr><td>Chi phí mỗi người chờ</td><td>~2KB (goroutine)</td><td>1 thread (vài chục KB kernel + stack, cỡ MB địa chỉ ảo)</td></tr>
+        <tr><td>Số thread</td><td>Gần như không đổi</td><td>Tăng theo số cái đang kẹt (tối đa 10000 mặc định)</td></tr>
+        <tr><td>Ví dụ</td><td>net.Conn Read/Write, HTTP</td><td>os.File Read (file đĩa), cgo, một số syscall</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="sec-code">
+    <div class="sec-head">
+      <p class="ve-label caps">Mã Go</p>
+      <h2>Hai dòng nhìn giống nhau, hai cơ chế khác nhau</h2>
+    </div>
+    <details open>
+      <summary>Đọc socket (netpoll) vs đọc file (syscall chặn)</summary>
+      <pre><code>conn, _ := net.Dial("tcp", "svc:9000")
+buf := make([]byte, 4096)
+
+n, err := conn.Read(buf)
+
+f, _ := os.Open("/data/big.log")
+n, err = f.Read(buf)
+
+debug.SetMaxThreads(10000)</code></pre>
+    </details>
+  </section>
+
+  <section id="sec-interview">
+    <div class="sec-head">
+      <p class="ve-label caps">Chốt hạ phỏng vấn</p>
+      <h2>Q3: goroutine đọc socket khác goroutine gọi blocking syscall thế nào?</h2>
+    </div>
+    <div class="answer-box">
+      <ul>
+        <li><b>Socket đọc (netpoll):</b> fd non-blocking → <code>read</code> trả <code>EAGAIN</code> → <code>gopark</code> G lên netpoller (epoll). M không bị chặn, tiếp tục chạy G khác với cùng P. Khi epoll báo, <code>netpoll()</code> (gọi trong findRunnable hoặc bởi sysmon nếu &gt;10ms chưa poll) <code>ready</code> G vào runq.</li>
+        <li><b>Blocking syscall / cgo:</b> <code>entersyscall</code> → P ở <code>_Psyscall</code>, M chặn trong kernel cùng G. sysmon (mỗi ~20µs, tăng tới 10ms khi rảnh) <code>retake</code> nếu P ở syscall ≥1 tick và có việc → <code>handoffp</code> giao P cho M khác (tìm hoặc tạo). Khi xong, <code>exitsyscall</code>: lấy lại P cũ → P rảnh khác → nếu không thì G vào global runq và M park.</li>
+        <li><b>Hệ quả:</b> thread tăng theo số syscall chặn đồng thời (mặc định tối đa 10000 qua <code>SetMaxThreads</code>, vượt là crash); goroutine chờ mạng thì không.</li>
+        <li><b>Trade-off:</b> handoff giữ cho CPU không bỏ không, nhưng đổi bằng thread đắt. Cách giảm: giới hạn đồng thời (semaphore), gộp lô, ưu tiên API không chặn.</li>
+      </ul>
+    </div>
+    <p><b>Dùng ở đâu trong bộ Q/T:</b> Q3 (netpoll vs syscall) là câu gốc. T2 (cgo, thread ≈ RPS × thời gian C) và T4 (tăng GOMAXPROCS không giúp chờ I/O) cũng dựa vào trang này.</p>
+  </section>
+</main>
+<script src="../assets/glossary.js"></script>
+<script>
+(function () {
+  var mount = document.getElementById("sim-mount");
+  if (!mount) return;
+  var NS = "http://www.w3.org/2000/svg";
+  var LIMIT = 10000;
+  var BASE = 5;
+  var NP = 4;
+  var parked = 0;
+  var blocked = 0;
+  var busy = true;
+  var step = 10;
+
+  mount.innerHTML =
+    '<div class="live-controls">' +
+      '<label>Số khách mỗi lần bấm: <span class="val-readout" id="sim-n-out">10</span>' +
+        '<input type="range" id="sim-n" min="1" max="2000" value="10"></label>' +
+      '<button type="button" class="primary" id="sim-add-sock">+ khách đọc socket</button>' +
+      '<button type="button" class="primary" id="sim-add-sys">+ khách gọi syscall chặn</button>' +
+      '<button type="button" id="sim-busy" aria-pressed="true">Khay còn nhiều phiếu: BẬT</button>' +
+      '<button type="button" id="sim-reset">Làm lại</button>' +
+    '</div>';
+
+  function model(s) {
+    var threads, run, idle, stuck, note;
+    if (s.busy) {
+      threads = BASE + s.blocked;
+      run = NP; idle = 0; stuck = 0;
+      note = s.blocked ? "handoffp: mỗi quầy giao M mới" : "Mọi quầy đang nấu";
+    } else {
+      threads = BASE;
+      stuck = Math.min(s.blocked, NP);
+      run = 0;
+      idle = NP - stuck;
+      note = s.blocked ? "khay trống: sysmon bỏ qua, quầy kẹt" : "Khay trống, quầy rảnh";
+    }
+    return { threads: threads, run: run, idle: idle, stuck: stuck, note: note,
+             parkedKB: s.parked * 2, dead: threads >= LIMIT };
+  }
+
+  function el(name, attrs) {
+    var e = document.createElementNS(NS, name);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    return e;
+  }
+
+  function render() {
+    var m = model({ parked: parked, blocked: blocked, busy: busy });
+    document.getElementById("sim-threads").textContent = m.threads;
+    document.getElementById("sim-box-threads").setAttribute("class", m.dead ? "box-risk" : (m.threads > BASE ? "box-warn" : "box-ok"));
+    document.getElementById("sim-limit").textContent = m.dead ? "ĐẠT 10000: process crash!" : "giới hạn mặc định: 10000";
+
+    var chefs = document.getElementById("sim-chefs");
+    while (chefs.firstChild) chefs.removeChild(chefs.firstChild);
+    var show = Math.min(m.threads, 40);
+    for (var i = 0; i < show; i++) {
+      chefs.appendChild(el("rect", { "class": "chef", x: 45 + (i % 20) * 12, y: 124 + Math.floor(i / 20) * 16, width: 9, height: 12, rx: 2 }));
+    }
+    document.getElementById("sim-chef-more").textContent = m.threads > 40 ? "+" + (m.threads - 40) + " thread nữa" : "";
+
+    var ps = document.getElementById("sim-ps");
+    while (ps.firstChild) ps.removeChild(ps.firstChild);
+    var states = [];
+    for (var a = 0; a < m.run; a++) states.push(["box-ok", "nấu"]);
+    for (var b = 0; b < m.stuck; b++) states.push(["box-risk", "kẹt"]);
+    for (var c = 0; c < m.idle; c++) states.push(["box-plain", "rảnh"]);
+    for (var j = 0; j < states.length; j++) {
+      var x = 340 + j * 64;
+      ps.appendChild(el("rect", { "class": states[j][0], x: x, y: 80, width: 56, height: 56, rx: 6 }));
+      var t = el("text", { "class": "svg-val", x: x + 28, y: 114, "text-anchor": "middle" });
+      t.textContent = states[j][1];
+      ps.appendChild(t);
+    }
+    document.getElementById("sim-p-sum").textContent = "nấu " + m.run + " · rảnh " + m.idle + " · kẹt " + m.stuck;
+    document.getElementById("sim-p-note").textContent = m.note;
+    document.getElementById("sim-p-note2").textContent = (!busy && blocked > NP) ? "(quá 4 syscall: phiếu chờ P)" : "";
+    document.getElementById("sim-box-p").setAttribute("class", m.stuck ? "box-risk" : "box-ok");
+
+    document.getElementById("sim-parked").textContent = parked;
+    document.getElementById("sim-parked-mem").textContent = "~" + m.parkedKB + " KB (2KB/phiếu)";
+    document.getElementById("sim-blocked").textContent = "syscall đang kẹt: " + blocked;
+    document.getElementById("sim-blocked-note").textContent = blocked ? "mỗi cái giữ 1 thread" : "";
+  }
+
+  document.getElementById("sim-n").addEventListener("input", function (e) {
+    step = parseInt(e.target.value, 10);
+    document.getElementById("sim-n-out").textContent = step;
+  });
+  document.getElementById("sim-add-sock").addEventListener("click", function () { parked += step; render(); });
+  document.getElementById("sim-add-sys").addEventListener("click", function () { blocked += step; render(); });
+  document.getElementById("sim-busy").addEventListener("click", function (e) {
+    busy = !busy;
+    e.target.setAttribute("aria-pressed", busy ? "true" : "false");
+    e.target.textContent = "Khay còn nhiều phiếu: " + (busy ? "BẬT" : "TẮT");
+    render();
+  });
+  document.getElementById("sim-reset").addEventListener("click", function () { parked = 0; blocked = 0; render(); });
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 6 · Ống kết nối TCP Pool, Go Microservice &amp; Kubernetes Pod là gì?</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 860px; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="Các trang phụ giải thích thuật ngữ">
+    <a href="dns-ip-ttl.html">1. DNS &amp; TTL</a>
+    <a href="isp-stub-firewall.html">2. Stub, ISP &amp; Firewall</a>
+    <a href="bgp-anycast.html">3. BGP &amp; Anycast</a>
+    <a href="zone-apex-records.html">4. Zone Apex &amp; CNAME</a>
+    <a href="split-horizon-vpc.html">5. VPC &amp; Split-Horizon</a>
+    <a href="tcp-pool-k8s-pod.html" aria-current="page">6. TCP Pool &amp; K8s Pod</a>
+    <a href="udp53-doh-dot-dnssec.html">7. UDP/53, DoH &amp; DNSSEC</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-pool">
+    <p class="eyebrow">Trang phụ nền tảng 6 / 7 · Tại sao mở thêm máy mới mà máy mới lại ngồi chơi?</p>
+    <h1>Connection Pool là <span class="num">ống dẫn đơn gắn cố định</span>; khi ống đã lắp xong, máy thu ngân không thèm nhìn bảng DNS nữa</h1>
+    <p class="lead">Để hiểu câu hỏi T4 cực hay trong phỏng vấn, bạn chỉ cần nắm 3 khái niệm: <b>Quầy Go Microservice</b>, <b>Máy pha chế K8s Pod</b> và <b>Ống trượt đơn TCP Pool</b>.</p>
+  </header>
+
+  <div class="story-banner" id="sec-go">
+    <span class="chip warn">Giải thích 3 từ khóa trong 30 giây</span>
+    <p>• <b><a class="ve-term" href="tcp-pool-k8s-pod.html#sec-go" data-term="go-microservice">Go Microservice</a>:</b> Ứng dụng lớn chia thành nhiều quầy nhỏ viết bằng ngôn ngữ lập trình <b>Go</b> (ví dụ: <i>Quầy Nhận Đơn</i> gọi sang <i>Quầy Pha Chế</i> 1.000 lần mỗi giây).<br>
+    • <b><a class="ve-term" href="tcp-pool-k8s-pod.html#sec-pod" data-term="k8s-pod">Kubernetes (K8s) Pod</a>:</b> Mỗi <b>Pod</b> là một chiếc máy pha chế mini có số máy (IP) riêng. Giờ cao điểm khách đông, hệ thống K8s tự động bật thêm <b>Máy Pha Chế số 2, số 3</b> để phụ việc.<br>
+    • <b><a class="ve-term" href="tcp-pool-k8s-pod.html#sec-pool" data-term="tcp-pool">TCP Keep-Alive / Connection Pool</a>:</b> Mở một kết nối mạng mới giống như phải mở khóa cửa, ký sổ bảo vệ rồi mới đưa được 1 tờ hóa đơn (mất tận 30 mili-giây). Nên Quầy Nhận Đơn Go <b>lắp luôn một ống nhựa nối cứng vào Máy Pha Chế số 1</b> để bắn liên hoàn hàng vạn tờ đơn trong 1 mili-giây!</p>
+  </div>
+
+  <figure class="ve-steps" id="fig-pipe-pod">
+    <div class="frame">
+      <svg class="ve-svg" viewBox="0 0 900 340" role="img" aria-label="Quầy Go lắp ống cố định vào Pod 1 nên không thấy Pod 2 và Pod 3 vừa mở thêm, trừ khi xoay vòng ống định kỳ">
+        <path class="ve-e is-async" data-s="1 3" d="M265 110V65H355"/>
+        <path class="ve-e is-hot" data-s="1 2" d="M290 155H600V125"/>
+        <text class="ve-el" x="445" y="140" data-s="1 2">Ống nhựa gắn cứng (100% đơn!)</text>
+
+        <path class="ve-e" data-s="3" d="M290 155H600V125"/>
+        <path class="ve-e is-hot" data-s="3" d="M290 175H600V215"/>
+        <path class="ve-e is-hot" data-s="3" d="M290 195H600V295"/>
+
+        <circle class="ve-tok" data-s="1" r="6" style="offset-path: path('M290 155H600V125'); --dur: 900ms"/>
+        <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M290 155H600V125'); --dur: 800ms"/>
+        <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M290 155H600V125'); --dur: 800ms; --d: 220ms"/>
+        <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M290 155H600V125'); --dur: 950ms"/>
+        <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M290 175H600V215'); --dur: 950ms; --d: 180ms"/>
+        <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M290 195H600V295'); --dur: 950ms; --d: 360ms"/>
+
+        <g class="ve-n is-key" data-s="0 1 2 3">
+          <rect class="sh" x="30" y="110" width="260" height="105" rx="6"/>
+          <text x="160" y="150">Quầy Nhận Đơn (Go)</text>
+          <g class="ve-vals">
+            <text class="sub" data-s="0" x="160" y="180">Giữ ống Connection Pool</text>
+            <text class="sub" data-s="2" x="160" y="180">Cứ bơm ống cũ, không hỏi DNS!</text>
+            <text class="sub" data-s="3" x="160" y="180">Hẹn 2 phút xoay ống 1 lần!</text>
+          </g>
+        </g>
+
+        <g class="ve-n" data-s="0 1 2 3" id="sec-pod">
+          <rect class="sh" x="355" y="24" width="215" height="76" rx="6"/>
+          <text x="462" y="56">Bảng DNS nội bộ</text>
+          <g class="ve-vals">
+            <text class="sub" data-s="0" x="462" y="82">Đang có: [Máy 1]</text>
+            <text class="sub" data-s="2" x="462" y="82">Đã ghi: [Máy 1, 2, 3]!</text>
+            <text class="sub" data-s="3" x="462" y="82">Chia đều cả 3 máy</text>
+          </g>
+        </g>
+
+        <g class="ve-n" data-s="0 1 2 3">
+          <rect class="sh" x="600" y="82" width="270" height="74" rx="6"/>
+          <text x="735" y="112">Máy Pha Chế 1 (Pod 1)</text>
+          <g class="ve-vals">
+            <text class="sub" data-s="0" x="735" y="138">Đang chạy ổn</text>
+            <text class="sub" data-s="2" x="735" y="138">✕ Quá tải 100% đơn!</text>
+            <text class="sub" data-s="3" x="735" y="138">✓ Nhàn nhã: 33% đơn</text>
+          </g>
+        </g>
+
+        <g class="ve-n" data-s="2 3">
+          <rect class="sh" x="600" y="172" width="270" height="74" rx="6"/>
+          <text x="735" y="202">Máy Pha Chế 2 Mới (Pod 2)</text>
+          <g class="ve-vals">
+            <text class="sub" data-s="2" x="735" y="228">Ngồi chơi: 0% đơn!</text>
+            <text class="sub" data-s="3" x="735" y="228">✓ Nhận đều: 33% đơn</text>
+          </g>
+        </g>
+
+        <g class="ve-n" data-s="2 3">
+          <rect class="sh" x="600" y="258" width="270" height="70" rx="6"/>
+          <text x="735" y="287">Máy Pha Chế 3 Mới (Pod 3)</text>
+          <g class="ve-vals">
+            <text class="sub" data-s="2" x="735" y="311">Ngồi chơi: 0% đơn!</text>
+            <text class="sub" data-s="3" x="735" y="311">✓ Nhận đều: 33% đơn</text>
+          </g>
+        </g>
+      </svg>
+    </div>
+    <div class="ve-player">
+      <ol class="ve-cap">
+        <li data-n="1/3">Lúc mới mở quán: Chỉ có Máy Pha Chế 1. Quầy Go hỏi Bảng DNS đúng 1 lần rồi hàn ống nhựa cố định vào Máy 1 để bắn đơn siêu tốc.</li>
+        <li data-n="2/3">Khách đông, K8s bật thêm Máy 2 và Máy 3: Dù Bảng DNS đã ghi thêm Máy 2, Máy 3 (TTL chỉ 5 giây), nhưng vì ống nhựa cũ vẫn đang bơm đơn không nghỉ nên Go không bao giờ ngước lên đọc lại bảng — Máy 1 cháy máy, Máy 2 &amp; 3 nhận 0 đơn!</li>
+        <li data-n="3/3">Cách sửa thông minh: Cài đặt đồng hồ hẹn giờ (MaxConnectionAge = 2 phút) để định kỳ tháo lắp lại ống êm ái và bật chia vòng tròn (round_robin) — vừa giữ tốc độ bắn đơn nhanh, vừa chia đều việc cho máy mới!</li>
+      </ol>
+      <button data-go="-1" aria-label="Bước trước">←</button>
+      <button data-play>Play</button>
+      <input type="range" min="0" value="0" aria-label="Bước">
+      <button data-go="1" aria-label="Bước tiếp">→</button>
+    </div>
+    <figcaption><span class="fig-n"></span>Đây là lỗi kinh điển nhất khi chạy dịch vụ Go trên Kubernetes: giảm TTL của DNS xuống 1 giây cũng vô tác dụng nếu ống kết nối TCP không bao giờ được làm mới.</figcaption>
+  </figure>
+</main>
+<script src="../assets/glossary.js"></script>
+</body>
+</html>

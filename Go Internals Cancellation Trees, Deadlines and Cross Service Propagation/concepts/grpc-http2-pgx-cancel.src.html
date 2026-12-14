@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 3 · Giải phẫu tín hiệu hủy xuyên mạng: TCP RST, grpc-timeout, RST_STREAM và pgx</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="7 trang phụ nền tảng Context">
+    <a href="four-ctx-types.html">1. 4 loại Context</a>
+    <a href="microservice-mesh-cascade.html">2. Lưới dịch vụ &amp; Retry</a>
+    <a href="grpc-http2-pgx-cancel.html" aria-current="page">3. gRPC, RST &amp; pgx</a>
+    <a href="withoutcancel-detached.html">4. HTTP 202 &amp; WithoutCancel</a>
+    <a href="withvalue-struct-key.html">5. Struct Key WithValue</a>
+    <a href="timer-leak-afterfunc.html">6. Timer Leak &amp; AfterFunc</a>
+    <a href="fanout-shield-60s.html">7. Fan-out &amp; Khiên chắn</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-grpctimeout">
+    <p class="eyebrow">Trang phụ nền tảng 3 / 7 · Biến biến số trong RAM thành gói tin thật trên dây cáp quang</p>
+    <h1>Context của Go chỉ sống trong <span class="num">RAM của 1 máy</span>; muốn qua máy khác nó phải hóa thân thành khung <span class="num">HTTP/2</span> và cuộc gọi khẩn của <span class="num">pgx</span></h1>
+    <p class="lead">Người mới thường thắc mắc: <i>"Hai máy chủ khác nhau làm sao dùng chung <code>ctx.Done()</code> được?"</i>. Đây là 3 phép biến hình trên dây mạng dùng cho câu hỏi <b>Q3</b>.</p>
+  </header>
+
+  <div class="story-banner" id="sec-rst">
+    <span class="chip info">Ba phép dịch thuật tín hiệu hủy từ Điện thoại tới tận đáy PostgreSQL</span>
+    <p>• <b>Chặng 1 (Điện thoại → API Gateway): <code>TCP FIN / RST</code>.</b> Khi người dùng tắt app hoặc rớt mạng, hệ điều hành gửi cờ đóng kết nối TCP (<code>RST</code> hoặc <code>FIN</code>). Bộ đọc ngầm của <code>net/http</code> trong Go phát hiện ổ cắm đã gãy liền bấm ngay nút <code>cancel()</code> của <code>r.Context()</code>!<br>
+    • <b>Chặng 2 (Gateway → Dịch vụ gRPC Authz): <code>grpc-timeout</code> &amp; <code>HTTP/2 RST_STREAM</code>.</b> Lúc mới gọi đi, gRPC tự đính kèm dòng chữ <code>grpc-timeout: 500m</code> (còn 500 mili-giây) lên tiêu đề để máy bên kia tự cài đồng hồ tương ứng. Nếu chưa hết 500ms mà khách đã dập máy ở giây thứ 50ms, gRPC bắn ngay một khung tin siêu nhỏ tên là <b><code>RST_STREAM (Mã: CANCEL)</code></b> qua đường ống HTTP/2 để ép máy Authz hủy <code>ctx</code> ngay lập tức!<br>
+    • <b>Chặng 3 (<span id="sec-pgx">Authz → Kho PostgreSQL qua thư viện <code>pgx</code></span>): Cuộc gọi khẩn thứ 2 (Out-of-Band Cancel)!</b> Đây là chi tiết đắt giá nhất khi đi phỏng vấn: Đường ống TCP chính nối vào PostgreSQL lúc đó đang bận chờ kết quả <code>SELECT</code>, giao thức Postgres <b>không đọc thêm lệnh nào trên ống đang bận đó</b>! Vì vậy khi bắt được lệnh khởi động từ <code>ctx.Done()</code>, thư viện <code>pgx</code> lập tức <b>mở một kết nối TCP phụ thứ 2</b> tới Postgres, đọc đúng <b>Mã Tiến Trình + Mật Khẩu Bí Mật (<code>Backend PID + SecretKey</code> đã nhận lúc mới đăng nhập)</b> để yêu cầu nhân Postgres giết ngay câu lệnh SQL đang kẹt!</p>
+  </div>
+
+  <figure class="ve-steps" id="fig-wire-cancel">
+    <div class="frame">
+      <svg class="ve-svg" viewBox="0 0 940 310" role="img" aria-label="Sơ đồ 3 bước chuyển đổi tín hiệu hủy từ TCP RST sang HTTP/2 RST_STREAM rồi sang kết nối TCP phụ thứ hai của pgx vào PostgreSQL">
+        <path class="ve-e is-hot" data-s="1" d="M210 130H265"/>
+        <path class="ve-e is-hot" data-s="2" d="M475 130H535"/>
+        <path class="ve-e" data-s="0 1 2" d="M735 110H775"/>
+        <path class="ve-e is-hot" data-s="3" d="M635 174V242H847V174"/>
+
+        <circle class="ve-tok" data-s="1" r="6" style="offset-path: path('M115 130H370'); --dur: 750ms"/>
+        <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M370 130H635'); --dur: 750ms"/>
+        <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M635 174V242H847V174'); --dur: 1100ms"/>
+
+        <g class="ve-n" data-s="0 1">
+          <rect class="sh" x="20" y="86" width="190" height="88" rx="6"/>
+          <text x="115" y="120">1. Khách tắt App</text>
+          <text class="sub" x="115" y="148">Bắn cờ TCP RST</text>
+        </g>
+
+        <g class="ve-n" data-s="0 1 2">
+          <rect class="sh" x="265" y="86" width="210" height="88" rx="6"/>
+          <text x="370" y="120">2. API Gateway</text>
+          <g class="ve-vals">
+            <text class="sub" data-s="0" x="370" y="148">Đang gọi gRPC</text>
+            <text class="sub" data-s="1" x="370" y="148">Hủy r.Context()!</text>
+            <text class="sub" data-s="2" x="370" y="148">Gửi RST_STREAM</text>
+          </g>
+        </g>
+
+        <g class="ve-n is-key" data-s="0 2 3">
+          <rect class="sh" x="535" y="86" width="200" height="88" rx="6"/>
+          <text x="635" y="120">3. Authz + pgx</text>
+          <g class="ve-vals">
+            <text class="sub" data-s="0" x="635" y="148">Ống chính đang đợi</text>
+            <text class="sub" data-s="2" x="635" y="148">ctx.Done() reo vang!</text>
+            <text class="sub" data-s="3" x="635" y="148">Mở ống TCP số 2!</text>
+          </g>
+        </g>
+
+        <g class="ve-n" data-s="0 3">
+          <rect class="sh" x="775" y="86" width="145" height="88" rx="6"/>
+          <text x="847" y="120">4. Postgres</text>
+          <g class="ve-vals">
+            <text class="sub" data-s="0" x="847" y="148">Đang quét bảng</text>
+            <text class="sub" data-s="3" x="847" y="148">✓ Dừng SQL ngay!</text>
+          </g>
+        </g>
+      </svg>
+    </div>
+    <div class="ve-player">
+      <ol class="ve-cap">
+        <li data-n="1/3">Mốc 50ms — Khách ngắt mạng: Gói TCP RST đập vào API Gateway làm Go đóng ngay r.Context() của request đó.</li>
+        <li data-n="2/3">Mốc 51ms — Băng qua HTTP/2: gRPC Client trên Gateway thấy ctx đóng liền gửi khung RST_STREAM(CANCEL) sang dịch vụ Authz (mà không làm ảnh hưởng các cuộc gọi khác đang ghép chung trên cùng ống TCP HTTP/2!).</li>
+        <li data-n="3/3">Mốc 52ms — Đường vòng dưới đáy của pgx: Vì ống TCP chính tới Postgres đang bị khóa chờ dữ liệu trả về, pgx quay số mở một kết nối TCP phụ gửi CancelRequest(PID, SecretKey) — Postgres kiểm tra đúng mật khẩu tiến trình liền hủy câu SQL và nhả khóa bảng ra ngay lập tức!</li>
+      </ol>
+      <button data-go="-1" aria-label="Bước trước">←</button>
+      <button data-play>Play</button>
+      <input type="range" min="0" value="0" aria-label="Bước">
+      <button data-go="1" aria-label="Bước tiếp">→</button>
+    </div>
+    <figcaption><span class="fig-n"></span>Lưu ý thực tế: Kết nối TCP gốc của <code>pgx</code> sau khi bị hủy ngang có thể còn dữ liệu dở dang trên dây nên pool sẽ chủ động đóng/làm sạch trước khi tái sử dụng.</figcaption>
+  </figure>
+</main>
+<script src="../assets/glossary.js"></script>
+</body>
+</html>

@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 1 · Bốn loại hộp Context trong Go và Luật lan truyền 1 chiều Cha → Con</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .sim-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px 16px;
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    margin-bottom: 12px;
+  }
+  .sim-bar button {
+    font: 600 12.5px var(--font-mono);
+    padding: 7px 12px;
+    border-radius: var(--r-1);
+    border: 1px solid var(--border-bright);
+    background: var(--bg);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .sim-bar button.primary { background: var(--accent-dim); border-color: var(--accent); }
+  .svg-h { fill: var(--text); font: 600 15px var(--font-body); }
+  .svg-m { fill: var(--text-dim); font: 500 14px var(--font-mono); }
+  .c-ok { fill: color-mix(in srgb, var(--ok) 18%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  .c-risk { fill: color-mix(in srgb, var(--risk) 22%, var(--surface)); stroke: var(--risk); stroke-width: 2; }
+  @media print { .sim-bar { display: none; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="7 trang phụ nền tảng Context">
+    <a href="four-ctx-types.html" aria-current="page">1. 4 loại Context</a>
+    <a href="microservice-mesh-cascade.html">2. Lưới dịch vụ &amp; Retry</a>
+    <a href="grpc-http2-pgx-cancel.html">3. gRPC, RST &amp; pgx</a>
+    <a href="withoutcancel-detached.html">4. HTTP 202 &amp; WithoutCancel</a>
+    <a href="withvalue-struct-key.html">5. Struct Key WithValue</a>
+    <a href="timer-leak-afterfunc.html">6. Timer Leak &amp; AfterFunc</a>
+    <a href="fanout-shield-60s.html">7. Fan-out &amp; Khiên chắn</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-empty">
+    <p class="eyebrow">Trang phụ nền tảng 1 / 7 · Giải phẫu mã nguồn gói context chuẩn của Go</p>
+    <h1>Bên trong <code>context</code> chỉ có đúng <span class="num">4 chiếc hộp bọc lồng nhau</span> và dây chuông điện luôn truyền <span class="num">1 chiều từ Cha xuống Con</span></h1>
+    <p class="lead">Mở file <code>src/context/context.go</code> của Go ra, bạn sẽ thấy nó cực kỳ giản dị chứ không hề huyền bí.</p>
+  </header>
+
+  <div class="story-banner" id="sec-cancel">
+    <span class="chip info">Bốn mảnh ghép duy nhất tạo nên mọi Context trong Go</span>
+    <p>• <b>1. <code>emptyCtx</code> (<code>Background()</code> / <code>TODO()</code>):</b> Tờ bìa cứng trắng tinh nặng <code>0 byte</code>. Không có đồng hồ, không có chuông hủy (<code>Done() == nil</code>). Mọi chuỗi công việc luôn đặt tờ bìa này ở dưới đáy làm gốc.<br>
+    • <b>2. <code>cancelCtx</code> (<code>WithCancel</code>):</b> Hộp chuông có ổ khóa <code>mu Mutex</code>, một danh sách các con <code>children map[canceler]struct{}</code> và một ống tín hiệu <code>done chan struct{}</code>. Khi bấm <code>cancel()</code>, Go chỉ gọi <b><code>close(done)</code></b> (phát loa đánh thức mọi người đang nghe tức thì!) rồi duyệt sổ <code>children</code> bấm hủy tiếp toàn bộ các con!<br>
+    • <b>3. <span id="sec-timer"><code>timerCtx</code></span> (<code>WithTimeout</code> / <code>WithDeadline</code>):</b> Bê nguyên một chiếc <code>cancelCtx</code> nhét vào bụng, chỉ gắn thêm mốc hạn chót <code>deadline</code> và một chiếc đồng hồ <code>*time.Timer</code>: hễ hết giờ là đồng hồ tự động gọi hàm <code>cancel()</code>!<br>
+    • <b>4. <span id="sec-value"><code>valueCtx</code></span> (<code>WithValue</code>):</b> Tờ giấy nhớ chỉ chứa đúng <b>1 cặp <code>(key, val)</code> duy nhất</b> (tuyệt đối không dùng bảng băm <code>map</code>!) cộng với mũi tên chỉ ngược lên hộp Cha. Khi tìm <code>ctx.Value(k)</code>, Go lật ngược từng tờ giấy từ dưới lên trên cho tới khi thấy!</p>
+  </div>
+
+  <section id="sec-oneway">
+    <div class="sec-head">
+      <p class="ve-label caps">Thí nghiệm bấm còi hủy 1 chiều</p>
+      <h2>Tại sao Con tự hủy thì Cha vẫn sống, nhưng Cha bấm hủy là toàn bộ Con và Cháu tắt ngay?</h2>
+    </div>
+    <p>Trong nhà hàng, <b>Quầy Tổng Chỉ Huy (Cha)</b> chia việc cho <i>Bếp Món Chính (Con B1)</i> và <i>Bếp Tặng Khăn Lạnh (Con B2)</i>. Nếu Bếp Khăn Lạnh xong việc hoặc tự hủy nhánh nhỏ của mình mà lại làm hủy luôn cả buổi tiệc của Tổng Chỉ Huy thì hỏng bét! Hãy bấm thử 2 nút dưới đây để kiểm chứng:</p>
+
+    <figure id="fig-oneway-sim">
+      <div id="ow-mount"></div>
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 880 265" role="img" aria-label="Mô phỏng bấm hủy ở nút Con chỉ tắt nhánh Con, trong khi bấm hủy ở nút Cha tắt toàn bộ các nhánh bên dưới">
+          <g id="ow-layer"></g>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Về mặt con trỏ: Cha giữ danh sách <code>children</code> trỏ xuống các Con để gọi hủy; còn Con KHÔNG HỀ giữ hàm <code>cancel()</code> của Cha nên không có đường nào hủy ngược lên trên.</figcaption>
+    </figure>
+  </section>
+</main>
+<script src="../assets/glossary.js"></script>
+<script>
+(function () {
+  var mount = document.getElementById("ow-mount");
+  var layer = document.getElementById("ow-layer");
+  if (!mount || !layer) return;
+
+  mount.innerHTML =
+    '<div class="sim-bar">' +
+      '<button type="button" class="primary" id="btn-child">1. Bấm cancel() ở riêng Con B2 (Khăn lạnh)</button>' +
+      '<button type="button" id="btn-parent">2. Bấm cancel() ở Cha (Tổng chỉ huy)</button>' +
+      '<button type="button" id="btn-rst">↺ Khôi phục tất cả</button>' +
+    '</div>';
+
+  var stParent = true;
+  var stB1 = true;
+  var stB2 = true;
+  var stC1 = true;
+  var msg = "Tất cả đang chạy xanh: Cha nối dây xuống B1 (kèm Cháu C1) và B2.";
+
+  function box(x, y, w, h, alive, title, sub) {
+    var cls = alive ? "c-ok" : "c-risk";
+    var icon = alive ? "✓ " : "✕ ";
+    return '<rect class="' + cls + '" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="7"/>' +
+      '<text class="svg-h" x="' + (x + w / 2) + '" y="' + (y + 30) + '" text-anchor="middle">' + icon + title + '</text>' +
+      '<text class="svg-m" x="' + (x + w / 2) + '" y="' + (y + 56) + '" text-anchor="middle">' + sub + '</text>';
+  }
+
+  function draw() {
+    layer.innerHTML =
+      '<text class="svg-h" x="25" y="28">' + msg + '</text>' +
+      '<line x1="275" y1="120" x2="345" y2="90" stroke="var(--border-bright)" stroke-width="2"/>' +
+      '<line x1="275" y1="150" x2="345" y2="195" stroke="var(--border-bright)" stroke-width="2"/>' +
+      '<line x1="595" y1="90" x2="645" y2="90" stroke="var(--border-bright)" stroke-width="2"/>' +
+      box(25, 96, 250, 76, stParent, "Cha: Request Gốc", stParent ? "Đang sống" : "ĐÃ ĐÓNG close(done)") +
+      box(345, 52, 250, 76, stB1, "Con B1: Nấu Món Chính", stB1 ? "Đang chạy tốt" : "Bị Cha kéo hủy!") +
+      box(645, 52, 215, 76, stC1, "Cháu C1: Hỏi DB", stC1 ? "Đang truy vấn" : "Hủy theo B1!") +
+      box(345, 162, 250, 76, stB2, "Con B2: Khăn Lạnh", stB2 ? "Đang chạy tốt" : "Đã dừng riêng B2");
+  }
+
+  document.getElementById("btn-child").addEventListener("click", function () {
+    stB2 = false;
+    msg = "✓ Chỉ riêng Con B2 dừng và tự xóa tên khỏi sổ children của Cha — Cha, B1 và C1 vẫn an toàn 100%!";
+    draw();
+  });
+
+  document.getElementById("btn-parent").addEventListener("click", function () {
+    stParent = false; stB1 = false; stB2 = false; stC1 = false;
+    msg = "⚡ Cha bấm cancel() → close(done) lan dây chuyền xuống B1, B2 và tận Cháu C1 trong 0 ms!";
+    draw();
+  });
+
+  document.getElementById("btn-rst").addEventListener("click", function () {
+    stParent = true; stB1 = true; stB2 = true; stC1 = true;
+    msg = "Đã khôi phục toàn bộ nhánh.";
+    draw();
+  });
+
+  draw();
+})();
+</script>
+</body>
+</html>
