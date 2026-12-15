@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 7 · Vì sao 2 Goroutine vừa Đọc vừa Ghi vào 1 Map lại làm Sập Tiến Trình Go?</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="7 trang phụ nền tảng">
+    <a href="hchan-sudog-mutex.html">1. hchan &amp; Mutex 1ms</a>
+    <a href="race-detector-tsan.html">2. Race Detector (-race)</a>
+    <a href="rwmutex-cacheline-atomic.html">3. Cache Line &amp; Atomic</a>
+    <a href="select-nil-channel-table.html">4. Select &amp; 9 ô Channel</a>
+    <a href="errgroup-waitgroup-traps.html">5. Errgroup &amp; Bug AI</a>
+    <a href="syncmap-sharded-cache.html">6. sync.Map &amp; Sharding</a>
+    <a href="map-crash-60s.html" aria-current="page">7. Vụ nổ Map 60s</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-crash">
+    <p class="eyebrow">Trang phụ nền tảng 7 / 7 · Bí kíp cơ khí chuẩn bị cho thử thách Explain Back 60 giây (Câu E1)</p>
+    <h1>Go chủ động <span class="num">giật sập cầu dao tiến trình</span> khi phát hiện hai tay vừa dời kệ sách <code>map</code> vừa rút sách cùng lúc!</h1>
+    <p class="lead">Hiểu 3 bánh răng vật lý bên trong <code>runtime.hmap</code> dưới đây, bạn sẽ giải thích mượt mà câu <b>E1</b> trong 60 giây mà không bao giờ cần chạm tới các từ sáo rỗng như <i>"thread-safe"</i>, <i>"lock"</i> hay <i>"queue"</i>!</p>
+  </header>
+
+  <div class="story-banner">
+    <span class="chip risk">Chuyện gì thực sự diễn ra trong các ô nhớ RAM khi một Goroutine ghi vào Map?</span>
+    <p>Một biến <code>map</code> trong Go trỏ tới cấu trúc bảng băm <b><code>hmap</code></b> chứa mảng các ngăn kệ (<b>buckets</b>, mỗi ngăn chứa tối đa 8 cặp key/value):<br>
+    1. <b>Dời nhà mở rộng kệ (Incremental Evacuation / Growing):</b> Khi số phần tử vượt ngưỡng tải (load factor &gt; 6.5), một thao tác ghi sẽ cấp phát mảng kệ mới <b>gấp đôi kích thước</b> và bắt đầu <b>chép từng ngăn từ mảng cũ (<code>oldbuckets</code>) sang mảng mới (<code>buckets</code>)</b>, vừa dời vừa viết lại các con trỏ địa chỉ bộ nhớ.<br>
+    2. <b>Tai nạn đọc trúng kệ đang tháo dở:</b> Nếu đúng khoảnh khắc đó một goroutine thứ hai nhảy vào đọc cùng chiếc map, nó sẽ đi theo những <b>con trỏ hoặc ô key/value đang viết dở một nửa (torn memory)</b> — đọc nhầm sang dữ liệu của khách khác, lặp vô tận, hoặc nhảy vào địa chỉ rác làm hỏng bộ nhớ âm thầm!<br>
+    3. <b>Cầu chì tự nổ <code>hashWriting</code> (Không thể dùng <code>recover()</code>!):</b> Để không cho phép lỗi hỏng dữ liệu âm thầm lọt ra làm sai tiền bạc trong Database, mỗi khi bắt đầu ghi, Go bật một <b>bit cờ trạng thái <code>hashWriting</code></b> trong header của map. Nếu goroutine đọc (hoặc ghi khác) nhìn thấy bit <code>hashWriting</code> này đang bật, Go lập tức gọi <b><code>runtime.throw("concurrent map read and map write")</code></b> — một lệnh lỗi chí mạng (fatal error, <b>KHÔNG phải panic thường nên <code>recover()</code> không cứu được</b>) để dừng ngay tiến trình kèm full stack trace!</p>
+  </div>
+
+  <figure class="ve-steps" id="fig-map-sub">
+    <div class="frame">
+      <svg class="ve-svg" viewBox="0 0 960 265" role="img" aria-label="Ba bước cơ chế hmap bật cờ hashWriting, dời dữ liệu từ oldbuckets sang buckets mới và kích hoạt runtime.throw khi có goroutine thứ hai đọc đồng thời">
+        <path class="ve-e" data-s="1" d="M305 132H338"/>
+        <path class="ve-e is-hot" data-s="2 3" d="M623 132H655"/>
+
+        <g class="ve-n" data-s="0 1 2 3">
+          <rect class="sh" x="20" y="70" width="285" height="124" rx="6"/>
+          <text x="162" y="106">1. Goroutine Ghi (Writer)</text>
+          <text class="sub" x="162" y="134">Bật cờ: hashWriting = 1</text>
+          <text class="sub" x="162" y="162">Đang chép oldbuckets → buckets</text>
+        </g>
+
+        <g class="ve-n" data-s="0 2 3">
+          <rect class="sh" x="338" y="70" width="285" height="124" rx="6"/>
+          <text x="480" y="106">2. Goroutine Đọc (Reader)</text>
+          <text class="sub" x="480" y="134">Đọc cùng hmap đúng tích tắc đó</text>
+          <text class="sub" x="480" y="162">Phát hiện cờ hashWriting == 1!</text>
+        </g>
+
+        <g class="ve-n is-key" data-s="0 3">
+          <rect class="sh" x="655" y="70" width="285" height="124" rx="6"/>
+          <text x="797" y="106">3. Cầu chì runtime.throw()</text>
+          <text class="sub" x="797" y="134">✕ Sập tiến trình ngay!</text>
+          <text class="sub" x="797" y="162">recover() không cứu được</text>
+        </g>
+      </svg>
+    </div>
+    <div class="ve-player">
+      <ol class="ve-cap">
+        <li data-n="1/3">Bước 1: Thao tác ghi bật bit cờ hashWriting trên header của map và bắt đầu sửa chữa trực tiếp mảng bucket (thậm chí cấp phát mảng mới và sơ tán dần các cặp key/value cũ).</li>
+        <li data-n="2/3">Bước 2: Goroutine đọc bước vào hàm mapaccess không có bước phối hợp thứ tự nào nên đụng ngay cấu trúc bucket đang biến dạng dở dang và nhìn thấy bit cờ hashWriting đang bật sáng.</li>
+        <li data-n="3/3">Bước 3: Thay vì để chương trình âm thầm trả sai dữ liệu hoặc làm nát vùng nhớ Heap, Go chủ động gọi runtime.throw giết chết tiến trình ngay lập tức để ép kỹ sư sửa tận gốc!</li>
+      </ol>
+      <button data-go="-1" aria-label="Bước trước">←</button>
+      <button data-play>Play</button>
+      <input type="range" min="0" value="0" aria-label="Bước nổ map">
+      <button data-go="1" aria-label="Bước tiếp">→</button>
+    </div>
+    <figcaption><span class="fig-n"></span>Tại sao Go không tự nhét cơ chế đồng bộ vào mọi chiếc <code>map</code> mặc định? Vì 95% map trong chương trình chỉ dùng bởi 1 goroutine duy nhất — bắt mọi thao tác map gánh thêm chi phí nguyên tử sẽ làm chậm oan toàn bộ hệ sinh thái Go!</figcaption>
+  </figure>
+</main>
+<script src="../assets/glossary.js"></script>
+</body>
+</html>

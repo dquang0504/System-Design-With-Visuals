@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 3 · Vì sao RWMutex nghẽn ở 64 nhân (Cache-Line Bouncing) và atomic.Pointer[T]</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .slot-ok rect { fill: color-mix(in srgb, var(--ok) 18%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  .slot-risk rect { fill: color-mix(in srgb, var(--risk) 22%, var(--surface)); stroke: var(--risk); stroke-width: 2; }
+  .slot-ok text, .slot-risk text { fill: var(--text); font: 600 14px var(--font-mono); text-anchor: middle; }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="7 trang phụ nền tảng">
+    <a href="hchan-sudog-mutex.html">1. hchan &amp; Mutex 1ms</a>
+    <a href="race-detector-tsan.html">2. Race Detector (-race)</a>
+    <a href="rwmutex-cacheline-atomic.html" aria-current="page">3. Cache Line &amp; Atomic</a>
+    <a href="select-nil-channel-table.html">4. Select &amp; 9 ô Channel</a>
+    <a href="errgroup-waitgroup-traps.html">5. Errgroup &amp; Bug AI</a>
+    <a href="syncmap-sharded-cache.html">6. sync.Map &amp; Sharding</a>
+    <a href="map-crash-60s.html">7. Vụ nổ Map 60s</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-rw">
+    <p class="eyebrow">Trang phụ nền tảng 3 / 7 · Nghịch lý phần cứng khiến "Khóa Đọc Chung" phản chủ ở máy 64 nhân</p>
+    <h1><code>RLock()</code> tuy không chặn nhau, nhưng bắt cả 64 nhân CPU <span class="num">ghi đè vào cùng 1 biến đếm</span> hàng triệu lần mỗi giây!</h1>
+    <p class="lead">Hiểu hiện tượng <b>Cache-Line Bouncing</b> này giúp bạn trả lời xuất sắc câu <b>Q3</b> (WAF 500k RPS) và <b>Trade-off T2</b>.</p>
+  </header>
+
+  <div class="story-banner" id="sec-bounce">
+    <span class="chip risk">Tại sao "Chỉ Đọc" bằng RWMutex thực chất lại là một lệnh GHI vào RAM ở phần cứng?</span>
+    <p>Người mới nghĩ <code>mu.RLock()</code> chỉ là đọc. Nhưng để biết <i>"hiện đang có bao nhiêu người đọc trong phòng nhằm cấm người ghi bước vào"</i>, bên trong hàm <code>RLock()</code> bắt buộc phải chạy lệnh phần cứng: <b><code>atomic.AddInt32(&amp;mu.readerCount, +1)</code></b> (và lúc ra gọi <code>-1</code>)!<br>
+    • Ở máy chủ <b>64 lõi CPU</b> chạy <b>500.000 request/giây</b> (= 1.000.000 lần cộng/trừ mỗi giây): Mỗi lõi CPU có bộ nhớ siêu tốc L1 riêng, quản lý theo từng mảnh <b>64 byte (Cache Line)</b>. Theo luật đồng bộ phần cứng (giao thức MESI), hễ Lõi #1 muốn cộng <code>+1</code> vào biến <code>readerCount</code>, nó phải hét lên bắt <b>63 lõi còn lại xóa sạch mảnh 64 byte đó khỏi L1 Cache của họ</b>!<br>
+    • Mảnh giấy điểm danh 64 byte bị giật tung hứng liên tục qua lại giữa 64 lõi CPU (<b>Cache-Line Bouncing</b>), làm tắc nghẽn đường trục nối các nhân CPU dù chẳng có một ai sửa bảng luật WAF cả!</p>
+  </div>
+
+  <div class="story-banner" id="sec-atomicptr">
+    <span class="chip ok">Giải pháp Copy-on-Write với atomic.Pointer[Ruleset] (Go 1.19+)</span>
+    <p>Thay vì bắt 64 lõi ký sổ đếm mỗi lần đọc, ta gói bảng luật WAF thành một vật thể <b>Bất biến (Immutable — Tạo xong cấm sửa)</b> rồi treo lên con trỏ <code>var rules atomic.Pointer[Ruleset]</code>:<br>
+    • <b>Khi 64 lõi Đọc (500k RPS):</b> Chỉ gọi <code>r := rules.Load()</code> — đây là lệnh <b>ĐỌC THUẦN TÚY 100% (0 ghi!)</b>. Cả 64 lõi CPU cùng giữ bản sao con trỏ ở trạng thái <i>Shared</i> ngay trong L1 Cache của riêng mình, đọc mất chưa đầy <b>1 nano-giây</b>!<br>
+    • <b>Khi cập nhật luật mới (1 phút/lần):</b> Luồng cập nhật âm thầm xây một bảng <code>newRules</code> mới tinh ở góc riêng, rồi bấm <code>rules.Store(newRules)</code> tráo biển hiệu trong 1 nhịp CPU! Các request cũ đang cầm bảng cũ vẫn đọc nốt an toàn rồi GC tự dọn!</p>
+  </div>
+
+  <figure class="ve-steps" id="fig-cacheline">
+    <div class="frame">
+      <svg class="ve-svg" viewBox="0 0 920 300" role="img" aria-label="Đối chiếu 64 lõi CPU giành giật biến readerCount của sync.RWMutex so với đọc song song từ L1 Cache bằng atomic.Pointer">
+        <rect class="ve-bnd" x="20" y="16" width="420" height="266" rx="6"/>
+        <text class="ve-bnd-t" x="36" y="40">SYNC.RWMUTEX · 1 TRIỆU LỆNH GHI ATOMIC/S</text>
+
+        <rect class="ve-bnd" x="475" y="16" width="425" height="266" rx="6"/>
+        <text class="ve-bnd-t" x="491" y="40">ATOMIC.POINTER[T] · 0 LỆNH GHI KHI ĐỌC</text>
+
+        <g class="ve-n" data-s="0 1">
+          <rect class="sh" x="45" y="60" width="370" height="80" rx="6"/>
+          <text x="230" y="92">Lõi 1..64 cùng gọi RLock / RUnlock</text>
+          <text class="sub" x="230" y="120">Cộng/trừ liên tục vào biến readerCount</text>
+        </g>
+
+        <g class="ve-at slot-risk" data-s="2 3">
+          <rect x="45" y="172" width="370" height="88" rx="6"/>
+          <text x="230" y="206">✕ Bắn phá Cache Line 64 byte (MESI)</text>
+          <text x="230" y="234">64 lõi đứng chờ bus RAM · Tụt thông lượng!</text>
+        </g>
+
+        <g class="ve-n is-key" data-s="0 1 3">
+          <rect class="sh" x="500" y="60" width="375" height="80" rx="6"/>
+          <text x="687" y="92">Lõi 1..64 chỉ gọi rules.Load()</text>
+          <text class="sub" x="687" y="120">Trạng thái Shared nằm êm ở 64 L1 Cache</text>
+        </g>
+
+        <g class="ve-at slot-ok" data-s="3">
+          <rect x="500" y="172" width="375" height="88" rx="6"/>
+          <text x="687" y="206">✓ Tăng tốc tuyến tính đủ 64 nhân!</text>
+          <text x="687" y="234">Đổi luật mới: Xây bản sao + Store() 1 nhịp</text>
+        </g>
+      </svg>
+    </div>
+    <div class="ve-player">
+      <ol class="ve-cap">
+        <li data-n="1/3">Ngộ nhận phổ biến: RLock không khóa luồng phần mềm, nhưng vẫn tạo ra tranh chấp ghi ở tầng phần cứng vi xử lý!</li>
+        <li data-n="2/3">Điểm sụp đổ trên máy nhiều Socket/NUMA (32–64+ cores): Chi phí đồng bộ dòng cache xuyên qua các cụm nhân cao gấp hàng chục lần bản thân việc tra cứu luật WAF.</li>
+        <li data-n="3/3">Điều kiện vàng để dùng atomic.Pointer Copy-on-Write: Tần suất Đọc áp đảo tuyệt đối tần suất Ghi (ví dụ đọc 500.000 lần/s, cập nhật cấu hình vài giây/lần) và dữ liệu bên trong con trỏ được giữ bất biến 100% sau khi Store!</li>
+      </ol>
+      <button data-go="-1" aria-label="Bước trước">←</button>
+      <button data-play>Play</button>
+      <input type="range" min="0" value="0" aria-label="Bước">
+      <button data-go="1" aria-label="Bước tiếp">→</button>
+    </div>
+    <figcaption><span class="fig-n"></span>Đây chính là nguyên lý đứng sau các bộ định tuyến cấu hình nóng, bảng feature flags và WAF hiệu năng cao viết bằng Go.</figcaption>
+  </figure>
+</main>
+<script src="../assets/glossary.js"></script>
+</body>
+</html>

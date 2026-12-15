@@ -358,7 +358,7 @@ summary { cursor: pointer; font: 500 var(--t-label) var(--font-mono); margin-bot
     --font-display: 'Be Vietnam Pro', sans-serif;
     --font-mono: 'JetBrains Mono', monospace;
   }
-  @media screen { .frame .ve-svg { min-width: 820px; } }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
   .course-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
@@ -421,37 +421,44 @@ summary { cursor: pointer; font: 500 var(--t-label) var(--font-mono); margin-bot
     <p class="eyebrow">Visual Key Learning Repository · Dual Coding &amp; Interactive Simulation</p>
     <h1>Học <span class="num">System Design &amp; Go Internals</span> qua chuyển động, câu chuyện đời thường và thí nghiệm trực tiếp</h1>
     <p class="lead">Thiết kế dành riêng cho người học kiểu <b>Visual Key</b>: không nhồi chữ học thuật khô khan — mọi bài toán đều có <b>cốt truyện xuyên suốt</b>, <b>trình tua bước gói tin (Scene Player)</b>, <b>thanh trượt mô phỏng thời gian thực</b>, <b>bong bóng giải nghĩa khi rê chuột (Hover Bubble)</b> và <b>hệ thống trang phụ giải thích từ con số 0</b>.</p>
-    <p class="meta">3 Chuyên đề lớn · 30 Trang HTML tương tác độc lập · Tiếng Việt</p>
+    <p class="meta">4 Chuyên đề lớn · 40 Trang HTML tương tác độc lập · Tiếng Việt</p>
   </header>
 
   <figure id="fig-roadmap">
     <div class="frame">
-      <svg class="ve-svg" viewBox="0 0 920 205" role="img" aria-label="Lộ trình 3 chuyên đề từ tầng mạng DNS bên ngoài đi vào bộ lập lịch Go GMP và cơ chế hủy Context xuyên Microservices" style="--ve-min: 789px">
-        <path class="ve-e" d="M295 102H335"/>
-        <path class="ve-e is-hot" d="M585 102H625"/>
-        <path data-flow="learn" data-every="650" d="M162 102H460H760"/>
+      <svg class="ve-svg" viewBox="0 0 940 205" role="img" aria-label="Lộ trình 4 chuyên đề từ tầng mạng DNS bên ngoài đi vào bộ lập lịch Go GMP, cơ chế hủy Context và các nguyên thủy đồng thời chan select Mutex" style="--ve-min: 806px">
+        <path class="ve-e" d="M225 102H248"/>
+        <path class="ve-e" d="M458 102H482"/>
+        <path class="ve-e is-hot" d="M692 102H715"/>
+        <path data-flow="learn" data-every="650" d="M120 102H353H587H820"/>
         <g class="ve-dots" aria-hidden="true"></g>
 
         <g class="ve-n">
-          <rect class="sh" x="30" y="54" width="265" height="96" rx="6"/>
-          <text x="162" y="90">1. DNS &amp; Định Tuyến Biên</text>
-          <text class="sub" x="162" y="118">5 Trade-offs + 7 Trang phụ</text>
-        </g>
-
-        <g class="ve-n is-key">
-          <rect class="sh" x="335" y="54" width="250" height="96" rx="6"/>
-          <text x="460" y="90">2. Go GMP &amp; Goroutine</text>
-          <text class="sub" x="460" y="118">12 Bài toán + 9 Trang phụ</text>
+          <rect class="sh" x="15" y="54" width="210" height="96" rx="6"/>
+          <text x="120" y="90">1. DNS &amp; Định Tuyến</text>
+          <text class="sub" x="120" y="118">5 câu + 7 Trang phụ</text>
         </g>
 
         <g class="ve-n">
-          <rect class="sh" x="625" y="54" width="265" height="96" rx="6"/>
-          <text x="757" y="90">3. Go Context &amp; Hủy Mạng</text>
-          <text class="sub" x="757" y="118">13 Bài toán + 7 Trang phụ</text>
+          <rect class="sh" x="248" y="54" width="210" height="96" rx="6"/>
+          <text x="353" y="90">2. Go GMP Scheduler</text>
+          <text class="sub" x="353" y="118">12 câu + 9 Trang phụ</text>
+        </g>
+
+        <g class="ve-n">
+          <rect class="sh" x="482" y="54" width="210" height="96" rx="6"/>
+          <text x="587" y="90">3. Context &amp; Cancel</text>
+          <text class="sub" x="587" y="118">13 câu + 7 Trang phụ</text>
+        </g>
+
+        <g class="ve-n is-key">
+          <rect class="sh" x="715" y="54" width="210" height="96" rx="6"/>
+          <text x="820" y="90">4. chan, select &amp; Mutex</text>
+          <text class="sub" x="820" y="118">13 câu + 7 Trang phụ</text>
         </g>
       </svg>
     </div>
-    <figcaption><span class="fig-n">Fig. 1</span>Lộ trình đi trọn từ rìa Internet (DNS, BGP Anycast) vào trái tim thực thi của Go (GMP Scheduler) rồi xuyên qua lưới 30+ Microservices (Context &amp; PostgreSQL Cancel).</figcaption>
+    <figcaption><span class="fig-n">Fig. 1</span>Lộ trình đi trọn từ rìa Internet (DNS, BGP Anycast) vào trái tim bộ lập lịch Go (GMP), xuyên qua lưới 30+ Microservices (Context Cancel) và mở tung nắp ca-pô các nguyên thủy đồng thời (<code>hchan</code>, <code>select</code>, <code>Mutex</code>, <code>atomic.Pointer</code>, <code>-race</code>).</figcaption>
   </figure>
 
   <div class="course-grid">
@@ -474,6 +481,13 @@ summary { cursor: pointer; font: 500 var(--t-label) var(--font-mono); margin-bot
       <div class="course-title">Go Context Internals &amp; Cross-Service Cancel</div>
       <p class="course-desc">Giải phẫu 4 struct stdlib, bão Zombie ở lưới 30+ Microservice, ngắt 50ms xuyên qua gRPC RST_STREAM tới pgx Out-of-Band Cancel, HTTP 202 WithoutCancel, Struct Key, AfterFunc &amp; Phòng tập E1 60s.</p>
       <span class="course-cta">Mở Chuyên đề Go Context →</span>
+    </a>
+
+    <a class="course-card" href="Go%20Concurrency%20Primitives%20%28chan%2C%20select%2C%20Mutex/index.html">
+      <div class="course-tag">Chuyên đề 04 · 10 Trang tương tác</div>
+      <div class="course-title">Go Concurrency Primitives (chan, select, Mutex)</div>
+      <p class="course-desc">Ruột <b>hchan</b> (sendDirect, sudog) &amp; Mutex Starvation 1ms, máy dò <b>-race</b> TSan, nghẽn RWMutex 64-core WAF vs atomic.Pointer, bẫy errgroup.Wait, mẹo ch=nil, bảng 9 ô Channel, sync.Map &amp; vụ nổ Map 60s.</p>
+      <span class="course-cta">Mở Chuyên đề Concurrency →</span>
     </a>
   </div>
 </main>

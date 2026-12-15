@@ -1,0 +1,567 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Phần 1 · Go Concurrency Primitives: hchan, Mutex 1ms, Race Detector &amp; 64-Core WAF (Chương 0 + Q1–Q3)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .vkey-box {
+    background: var(--surface);
+    border: 1.5px solid var(--border-bright);
+    border-radius: var(--r-2);
+    padding: var(--s-4);
+    margin: var(--s-4) 0;
+  }
+  .vkey-box p { margin: var(--s-2) 0 0 0; max-width: 74ch; }
+  .interview-box {
+    background: var(--surface);
+    border: 1.5px solid var(--accent);
+    border-radius: var(--r-2);
+    padding: var(--s-4);
+    margin: var(--s-5) 0;
+  }
+  .interview-box h3 { margin-top: var(--s-2); }
+  .interview-box li, .interview-box p { max-width: 80ch; }
+  .live-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-4);
+    align-items: center;
+    padding: var(--s-3) var(--s-4);
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    margin-bottom: var(--s-3);
+  }
+  .live-controls label {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-1);
+    font: 500 var(--t-small) var(--font-mono);
+    color: var(--text-dim);
+    min-width: 195px;
+    flex: 1;
+  }
+  .live-controls label span.val-readout {
+    color: var(--text);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .live-controls input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .svg-title { fill: var(--text); font: 600 15px var(--font-body); }
+  .svg-sub { fill: var(--text-dim); font: 500 14px var(--font-mono); }
+  .svg-mono { fill: var(--text); font: 600 14px var(--font-mono); font-variant-numeric: tabular-nums; }
+  .bar-bg { fill: var(--surface); stroke: var(--border-bright); stroke-width: 1; }
+  .bar-ok { fill: var(--ok); }
+  .bar-warn { fill: var(--warn); }
+  .bar-risk { fill: var(--risk); }
+  details {
+    margin: var(--s-3) 0;
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    padding: var(--s-2) var(--s-4);
+  }
+  details summary { cursor: pointer; font-weight: 600; }
+  details pre { overflow-x: auto; }
+  .part-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 12px;
+    margin: 16px 0 24px 0;
+  }
+  @media print { .live-controls { display: none; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <nav class="concept-nav-pills" aria-label="Các phần của bộ học liệu">
+    <a href="index.html" aria-current="page">Phần 1 · Nền tảng + Q1–Q3</a>
+    <a href="q4-q7.html">Phần 2 · Q4–Q7</a>
+    <a href="t1-t5-e1.html">Phần 3 · Trade-off T1–T5 &amp; Explain 60s</a>
+  </nav>
+</div>
+<nav class="ve-toc" data-layout="side" aria-label="Mục lục Phần 1">
+  <div>
+    <a href="#overview">0 · Băng Chuyền &amp; Ổ Khóa</a>
+    <a href="#q1">Q1 · Ruột hchan &amp; Mutex 1ms</a>
+    <a href="#q2">Q2 · Máy dò -race &amp; Lọt lưới Prod</a>
+    <a href="#q3">Q3 · Nghẽn RWMutex 64-Core WAF</a>
+  </div>
+  <span class="pos"></span>
+</nav>
+<main>
+  <header id="overview">
+    <p class="eyebrow">System Design Visual Key · Go Concurrency Primitives (chan, select, sync.Mutex &amp; Atomics)</p>
+    <h1>Tại sao một ổ khóa <code>RLock</code> "chỉ đọc" lại làm nghẽn cứng <span class="num">64 nhân CPU</span> ở <span class="num">500.000 RPS</span>, và bên dưới nắp ca-pô của <code>chan</code> thực sự giấu thứ gì?</h1>
+    <p class="lead">Tiếp nối vũ trụ <b>Nhà hàng Bếp Go</b>: Nếu Goroutine là các đầu bếp siêu nhẹ, thì <code>chan</code> là <b>chiếc bàn băng chuyền trao món</b>, còn <code>Mutex</code> và <code>atomic.Pointer</code> là <b>hai cách bảo vệ cuốn sổ công thức dùng chung</b>. Rê chuột vào bất kỳ từ gạch chấm bi nào như <a class="ve-term" href="concepts/hchan-sudog-mutex.html#sec-hchan" data-term="hchan">hchan</a>, <a class="ve-term" href="concepts/hchan-sudog-mutex.html#sec-direct" data-term="direct-copy">Direct Stack Copy</a>, <a class="ve-term" href="concepts/race-detector-tsan.html#sec-tsan" data-term="race-detector">Race Detector (-race)</a> hay <a class="ve-term" href="concepts/rwmutex-cacheline-atomic.html#sec-bounce" data-term="cache-line">Cache-Line Bouncing</a> để bật khung giải thích nhanh, hoặc bấm vào để mở trang minh họa riêng!</p>
+    <p class="meta">Trọn bộ 13 câu (Q1–Q7 · T1–T5 · E1 60s) + 7 Trang phụ từ điển tương tác cho người mới</p>
+  </header>
+
+  <div class="part-cards">
+    <a class="concept-card" href="index.html">
+      <div class="concept-card-tag">Phần 1 (Đang xem)</div>
+      <div class="concept-card-title">Nền tảng + Active Recall Q1, Q2, Q3</div>
+      <p class="concept-card-desc">Giải phẫu ruột hchan (buf, sudog, sendDirect) &amp; Mutex 1ms, cơ chế Shadow Memory của -race, và bài toán WAF 500k RPS trên máy chủ 64 nhân.</p>
+    </a>
+    <a class="concept-card" href="q4-q7.html">
+      <div class="concept-card-tag">Phần 2 · Mở xem tiếp →</div>
+      <div class="concept-card-title">Active Recall Q4, Q5, Q6, Q7</div>
+      <p class="concept-card-desc">Bẫy errgroup tự hủy ctx sau Wait(), mẹo ch = nil trị bệnh đốt 100% CPU trong select, bảng 9 ô Channel và 3 bug đồng thời của AI.</p>
+    </a>
+    <a class="concept-card" href="t1-t5-e1.html">
+      <div class="concept-card-tag">Phần 3 · Mở xem tiếp →</div>
+      <div class="concept-card-title">5 Trade-offs (T1–T5) &amp; Phòng Tập E1 60s</div>
+      <p class="concept-card-desc">Channel vs Mutex, RWMutex vs atomic.Pointer vs Sharding, sync.Map, Canary -race 1%, và máy chấm bài nói 60s giải thích nổ Map không dùng từ cấm.</p>
+    </a>
+  </div>
+
+  <div class="story-banner">
+    <span class="chip info">Chương 0 cho người mới · 7 Trang phụ Từ Điển Gốc Rễ (Bấm mở bất cứ lúc nào khi gặp khái niệm lạ)</span>
+    <p>Trước khi đi vào câu hỏi phỏng vấn sâu, bạn có thể ghé thăm 7 phòng thí nghiệm nhỏ giải thích bằng đời thường tại đây:</p>
+    <div class="concept-hub-grid">
+      <a class="concept-card" href="concepts/hchan-sudog-mutex.html">
+        <div class="concept-card-tag">Trang phụ 1</div>
+        <div class="concept-card-title">hchan, sudog &amp; Mutex 1ms</div>
+        <p class="concept-card-desc">Băng chuyền tròn, tuyệt chiêu đút món thẳng sang bàn người chờ và 2 nhân cách của Mutex.</p>
+      </a>
+      <a class="concept-card" href="concepts/race-detector-tsan.html">
+        <div class="concept-card-tag">Trang phụ 2</div>
+        <div class="concept-card-title">Máy dò -race (TSan)</div>
+        <p class="concept-card-desc">Camera đồng hồ Vector và lý do CI xanh 100% nhưng Production vẫn sập vì Data Race.</p>
+      </a>
+      <a class="concept-card" href="concepts/rwmutex-cacheline-atomic.html">
+        <div class="concept-card-tag">Trang phụ 3</div>
+        <div class="concept-card-title">Cache Line &amp; atomic.Pointer</div>
+        <p class="concept-card-desc">Cuốn sổ điểm danh 64 byte làm 64 nhân giật nhau và cách treo bảng tường không chạm sổ.</p>
+      </a>
+      <a class="concept-card" href="concepts/select-nil-channel-table.html">
+        <div class="concept-card-tag">Trang phụ 4</div>
+        <div class="concept-card-title">Select, ch=nil &amp; Bảng 9 ô</div>
+        <p class="concept-card-desc">Tại sao channel đã đóng đốt cháy 100% CPU và bảng cửu chương 9 ô Block / Panic / Zero.</p>
+      </a>
+      <a class="concept-card" href="concepts/errgroup-waitgroup-traps.html">
+        <div class="concept-card-tag">Trang phụ 5</div>
+        <div class="concept-card-title">Bẫy Errgroup &amp; 3 Bug AI</div>
+        <p class="concept-card-desc">Vì sao g.Wait() xé bỏ gCtx, lỗi photocopy ổ khóa Value-Mutex và wg.Add đặt nhầm chỗ.</p>
+      </a>
+      <a class="concept-card" href="concepts/syncmap-sharded-cache.html">
+        <div class="concept-card-tag">Trang phụ 6</div>
+        <div class="concept-card-title">sync.Map vs 64-Shard Map</div>
+        <p class="concept-card-desc">Tủ kính Read + Kho nháp Dirty chịu phạt copy O(N) vs chia 64 cuốn từ điển khóa riêng.</p>
+      </a>
+      <a class="concept-card" href="concepts/map-crash-60s.html">
+        <div class="concept-card-tag">Trang phụ 7</div>
+        <div class="concept-card-title">Vụ nổ Map trong 60 giây</div>
+        <p class="concept-card-desc">Cờ hashWriting và cảnh dời kệ bucket dở dang kích hoạt cầu chì runtime.throw().</p>
+      </a>
+    </div>
+  </div>
+
+  <section id="q1">
+    <div class="sec-head">
+      <p class="ve-label caps">Active Recall Q1 · Giải phẫu hchan &amp; sync.Mutex</p>
+      <h2>Giải thích cấu trúc nội bộ của <code>hchan</code> (<code>buf</code>, hàng chờ <code>sudog</code> <code>sendq</code>/<code>recvq</code>, Direct Stack Copy) và hai chế độ Normal vs Starvation (ngưỡng 1 ms) của <code>sync.Mutex</code></h2>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip ok">★ Chìa khóa thị giác 1 câu (Visual Key Anchor)</span>
+      <p><b>Channel không phải phép màu không khóa</b> — ruột của nó là một chiếc bàn <a class="ve-term" href="concepts/hchan-sudog-mutex.html#sec-hchan" data-term="hchan">hchan</a> có <b>băng chuyền vòng <code>buf</code> + 2 ghế chờ <a class="ve-term" href="concepts/hchan-sudog-mutex.html#sec-sudog" data-term="sudog">sudog</a> + 1 ổ khóa nhỏ</b> (biết <b>đút món thẳng sang Stack người chờ</b> không thèm chạm băng chuyền!), còn <a class="ve-term" href="concepts/hchan-sudog-mutex.html#sec-mutex" data-term="mutex-starvation">sync.Mutex</a> mặc định cho <b>ma mới trên CPU ăn gian giật khóa</b> để lấy tốc độ, nhưng hễ ai đứng đầu hàng bị đói quá <b><code>1 ms</code></b> là bật ngay <b>chế độ Cứu Đói trao chìa tận tay</b>!</p>
+    </div>
+
+    <h3>Phần A · Tua từng bước bên trong <code>runtime.hchan</code> khi Goroutine Gửi và Nhận</h3>
+    <figure class="ve-steps" id="fig-q1-hchan">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 980 285" role="img" aria-label="Bốn bước hoạt động bên trong cấu trúc hchan gồm Direct Stack Copy sang recvq, ghi vào ring buffer buf và đi ngủ trên sendq">
+          <rect class="ve-bnd" x="275" y="18" width="420" height="248" rx="8"/>
+          <text class="ve-bnd-t" x="293" y="42">HCHAN TRÊN HEAP (CÓ HCHAN.LOCK)</text>
+
+          <path class="ve-e is-hot ve-at" data-s="1" d="M250 104H720"/>
+          <circle class="ve-tok ve-at" data-s="1" r="6" style="--p:path('M250 104H720'); --dur:1.6s"/>
+
+          <path class="ve-e ve-at" data-s="2" d="M250 115H295"/>
+          <circle class="ve-tok ve-at" data-s="2" r="5" style="--p:path('M250 115H295'); --dur:1.4s"/>
+
+          <path class="ve-e is-hot ve-at" data-s="3" d="M250 190H295"/>
+
+          <g class="ve-n" data-s="0 1 2 3">
+            <rect class="sh" x="15" y="70" width="235" height="106" rx="6"/>
+            <text x="132" y="106">Goroutine Gửi (G_send)</text>
+            <text class="sub" x="132" y="134">Lệnh: ch &lt;- msg</text>
+            <text class="sub" x="132" y="158">Stack cầm sẵn biến &amp;msg</text>
+          </g>
+
+          <g class="ve-n is-key" data-s="0 1">
+            <rect class="sh" x="720" y="56" width="245" height="118" rx="6"/>
+            <text x="842" y="90">recvq (Đang chờ nhận)</text>
+            <text class="sub" x="842" y="118">Trỏ thẳng vào stack G_recv</text>
+            <text class="sub" x="842" y="144">✓ sendDirect: 1 lần copy!</text>
+          </g>
+
+          <g class="ve-n" data-s="0 2 3">
+            <rect class="sh" x="295" y="64" width="380" height="84" rx="6"/>
+            <text x="485" y="96">buf (Mảng vòng qcount / dataqsiz)</text>
+            <text class="sub" x="485" y="124">Con trỏ vòng: sendx → | recvx →</text>
+          </g>
+
+          <g class="ve-n" data-s="0 3">
+            <rect class="sh" x="295" y="168" width="380" height="80" rx="6"/>
+            <text x="485" y="198">sendq (Danh sách liên kết sudog)</text>
+            <text class="sub" x="485" y="226">buf đầy → Tạo sudog + gopark() ngủ</text>
+          </g>
+
+          <g class="ve-n ve-at" data-s="2 3">
+            <rect class="sh" x="720" y="168" width="245" height="80" rx="6"/>
+            <text x="842" y="198">Bộ lập lịch GMP</text>
+            <text class="sub" x="842" y="226">Đánh thức bằng goready(G)</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/3">Đường tắt thần tốc — Direct Stack Copy (sendDirect): Khi G_send bấm khóa hchan.lock và thấy đã có G_recv ngồi chờ sẵn trong hàng recvq, G_send KHÔNG đụng vào mảng buf mà dùng memmove chép thẳng dữ liệu từ Stack của mình xuyên sang địa chỉ Stack của G_recv (ngoài rule thông thường của Go!), mở khóa rồi gọi goready(G_recv)!</li>
+          <li data-n="2/3">Đường qua băng chuyền (Buffered Fast Path): Nếu recvq trống và mảng vòng buf vẫn còn ô trống (qcount &lt; dataqsiz), G_send chép phần tử vào ô buf[sendx], nhích kim sendx++, tăng qcount++, mở khóa hchan.lock và chạy tiếp ngay lập tức không hề bị chặn.</li>
+          <li data-n="3/3">Đường đầy khay đi ngủ (Blocking Path): Khi buf đã kín chỗ (hoặc channel không đệm mà chưa ai nhận), G_send xin 1 phiếu sudog từ bộ đệm P, gắn con trỏ tới G_send và địa chỉ biến &amp;msg vào hàng chờ sendq, rồi gọi gopark() nhả luồng hệ điều hành M cho goroutine khác chạy!</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước hchan">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Lưu ý phỏng vấn đắt giá: Khi channel không có bộ đệm (unbuffered) hoặc <code>buf</code> đã đầy mà một <code>G_recv</code> mới tới rút hàng từ <code>sendq</code>, nó cũng chép thẳng từ <code>sudog.elem</code> của <code>G_send</code> (hoặc lấy đầu <code>buf</code> rồi chép phần tử của <code>G_send</code> nối đuôi vào cuối <code>buf</code> để bảo toàn thứ tự FIFO!).</figcaption>
+    </figure>
+
+    <h3>Phần B · Hai chế độ của <code>sync.Mutex</code>: Tốc độ trung bình (Normal) vs Cứu đói độ trễ đuôi p99 (Starvation 1 ms)</h3>
+    <figure class="ve-steps" id="fig-q1-mutex">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 245" role="img" aria-label="Đối chiếu chế độ Normal cho phép goroutine đang spin trên CPU giành khóa trước và chế độ Starvation sau 1ms trao thẳng khóa FIFO">
+          <rect class="ve-bnd" x="20" y="16" width="435" height="212" rx="6"/>
+          <text class="ve-bnd-t" x="36" y="40">NORMAL MODE (&lt; 1 MS · THÔNG LƯỢNG)</text>
+
+          <rect class="ve-bnd" x="485" y="16" width="435" height="212" rx="6"/>
+          <text class="ve-bnd-t" x="501" y="40">STARVATION MODE (&gt; 1 MS · CỨU ĐÓI)</text>
+
+          <g class="ve-n" data-s="0 1 2">
+            <rect class="sh" x="42" y="58" width="390" height="72" rx="6"/>
+            <text x="237" y="88">Goroutine mới trên CPU được Spin (CAS)</text>
+            <text class="sub" x="237" y="114">Giật khóa trước người vừa dậy → Cực nhanh</text>
+          </g>
+          <g class="ve-n" data-s="0 1 2">
+            <rect class="sh" x="42" y="142" width="390" height="70" rx="6"/>
+            <text x="237" y="170">Người đứng đầu hàng thua cuộc?</text>
+            <text class="sub" x="237" y="196">Xếp lại lên ĐẦU hàng LIFO + Bấm giờ chờ</text>
+          </g>
+
+          <g class="ve-n is-key" data-s="0 2">
+            <rect class="sh" x="508" y="58" width="390" height="72" rx="6"/>
+            <text x="703" y="88">Đợi &gt; 1ms → Bật bit mutexStarving!</text>
+            <text class="sub" x="703" y="114">✓ Unlock() trao chìa tận tay người đầu hàng</text>
+          </g>
+          <g class="ve-n" data-s="0 2">
+            <rect class="sh" x="508" y="142" width="390" height="70" rx="6"/>
+            <text x="703" y="170">Ma mới tới bị cấm Spin cướp lượt</text>
+            <text class="sub" x="703" y="196">Xếp xuống cuối hàng; dưới 1ms mới tắt cờ</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/2">Chế độ Normal (Mặc định): Khi Unlock() nhả khóa và đánh thức người đứng đầu hàng chờ, người này phải cạnh tranh CAS với các goroutine mới đang chạy nóng trên lõi CPU (được phép spin vài vòng). Ma mới thường thắng nên đỡ tốn chi phí đổi ngữ cảnh — thông lượng tổng cực cao!</li>
+          <li data-n="2/2">Chế độ Starvation (Từ Go 1.9, ngưỡng cứng 1ms): Nếu người đứng đầu hàng bị cướp khóa liên tiếp quá 1 mili-giây, nó bật cờ mutexStarving. Từ lúc đó Unlock() KHÔNG nhả khóa tự do nữa mà trao thẳng quyền sở hữu (direct handoff) cho người đầu hàng; chỉ thoát về Normal khi hàng cạn hoặc người nhận chờ &lt; 1ms.</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước Mutex">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Nhờ ngưỡng <code>1ms</code> này, <code>sync.Mutex</code> của Go vừa đạt tốc độ đỉnh cao ở tải thường, vừa không bao giờ để một request xui xẻo bị bỏ đói hàng trăm mili-giây như thiết kế trước Go 1.9!</figcaption>
+    </figure>
+
+    <details>
+      <summary>Xem tóm tắt trường dữ liệu thật của struct runtime.hchan &amp; các bit trạng thái sync.Mutex</summary>
+      <pre><code>type hchan struct {
+    qcount   uint           // Số phần tử hiện đang nằm trong mảng vòng buf
+    dataqsiz uint           // Sức chứa tối đa của buf (make(chan T, dataqsiz))
+    buf      unsafe.Pointer // Con trỏ tới mảng vòng cấp phát trên Heap
+    elemsize uint16
+    closed   uint32         // 0 = đang mở, 1 = đã close()
+    sendx    uint           // Vị trí ô tiếp theo để ghi vào buf
+    recvx    uint           // Vị trí ô tiếp theo để đọc từ buf
+    recvq    waitq          // Danh sách liên kết đôi các *sudog đang chờ nhận
+    sendq    waitq          // Danh sách liên kết đôi các *sudog đang chờ gửi
+    lock     mutex          // Khóa futex/sema nhẹ của runtime bảo vệ mọi thao tác trên hchan
+}
+
+// 3 bit thấp nhất trong biến sync.Mutex.state (int32):
+// bit 0: mutexLocked   (1 = đang có người giữ khóa)
+// bit 1: mutexWoken    (1 = đã có 1 goroutine thức dậy, đừng gọi dậy thêm người thừa)
+// bit 2: mutexStarving (1 = đang ở chế độ Cứu Đói FIFO vì có waiter chờ > 1e6 ns = 1ms)
+// các bit từ bit 3 trở lên: Số lượng goroutine đang nằm ngủ chờ trên semaphore!</code></pre>
+    </details>
+  </section>
+
+  <section id="q2">
+    <div class="sec-head">
+      <p class="ve-label caps">Active Recall Q2 · Go Race Detector (-race / ThreadSanitizer)</p>
+      <h2>Máy dò Data Race (<code>-race</code> / ThreadSanitizer) hoạt động thế nào bên dưới, và tại sao CI chạy <code>go test -race</code> xanh 100% mà lên Production vẫn nổ panic Data Race?</h2>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip warn">★ Chìa khóa thị giác 1 câu (Visual Key Anchor)</span>
+      <p><a class="ve-term" href="concepts/race-detector-tsan.html#sec-tsan" data-term="race-detector">Race Detector (-race)</a> không phải máy đọc code tĩnh — nó là <b>camera gắn sổ ghi bóng (Shadow Memory + Vector Clocks)</b> chỉ chụp được những con đường mà <b>dữ liệu test thực sự bước chân vào cùng lúc</b>; đường lỗi nào CI chưa từng giẫm lên thì camera hoàn toàn mù!</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-q2-tsan">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 980 275" role="img" aria-label="Ba bước hoạt động của ThreadSanitizer từ chèn mã biên dịch, kiểm tra 4 Shadow Words kèm Vector Clocks tới lý do lọt lưới CI lên Production">
+          <path class="ve-e" data-s="1" d="M310 135H342"/>
+          <path class="ve-e is-hot" data-s="2 3" d="M637 135H670"/>
+
+          <g class="ve-n" data-s="0 1 2 3">
+            <rect class="sh" x="15" y="68" width="295" height="134" rx="6"/>
+            <text x="162" y="104">1. Biên dịch với cờ -race</text>
+            <text class="sub" x="162" y="132">Chèn tsanread / tsanwrite</text>
+            <text class="sub" x="162" y="158">vào MỌI lệnh đọc/ghi RAM</text>
+            <text class="sub" x="162" y="182">(Tốn 2–10× CPU, 5–10× RAM)</text>
+          </g>
+
+          <g class="ve-n" data-s="0 2 3">
+            <rect class="sh" x="342" y="68" width="295" height="134" rx="6"/>
+            <text x="490" y="104">2. Shadow Words &amp; Vector Clock</text>
+            <text class="sub" x="490" y="132">Mỗi 8B RAM → 4 Shadow Words</text>
+            <text class="sub" x="490" y="158">Lưu: Ai chạm · Nhịp đồng hồ · R/W</text>
+            <text class="sub" x="490" y="182">So khớp quan hệ Happens-Before!</text>
+          </g>
+
+          <g class="ve-n is-key ve-at" data-s="2">
+            <rect class="sh" x="670" y="68" width="295" height="134" rx="6"/>
+            <text x="817" y="104">Phát hiện trên đường chạy!</text>
+            <text class="sub" x="817" y="132">Thiếu khóa / chan nối thứ tự</text>
+            <text class="sub" x="817" y="158">giữa 2 G (có ≥ 1 bên Ghi)</text>
+            <text class="sub" x="817" y="182">→ Báo WARNING: DATA RACE!</text>
+          </g>
+
+          <g class="ve-n ve-at" data-s="0 3">
+            <rect class="sh" x="670" y="68" width="295" height="134" rx="6"/>
+            <text x="817" y="104">3. Vì sao lọt lưới CI?</text>
+            <text class="sub" x="817" y="132">✕ Nhánh lỗi chưa chạy ở CI</text>
+            <text class="sub" x="817" y="158">✕ Test chạy tuần tự đơn lẻ</text>
+            <text class="sub" x="817" y="182">✕ Trôi mất 4 ô Shadow Word</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/3">Bước 1 — Cấy cảm biến khi build: Khi bật -race, trình biên dịch Go sửa mã máy để mọi thao tác đọc/ghi bộ nhớ thường đều gọi vào runtime ThreadSanitizer, đồng thời mọi lệnh đồng bộ (Mutex, chan, WaitGroup, atomic) đều phát sự kiện cập nhật đồng hồ logic.</li>
+          <li data-n="2/3">Bước 2 — 4 Bóng nhớ (Shadow Words) &amp; Happens-Before: Với mỗi ô nhớ 8 byte của ứng dụng, TSan duy trì 4 Shadow Words (64-bit) lưu 4 lần truy cập gần nhất (ID goroutine, thời điểm Vector Clock, vị trí byte, cờ Đọc/Ghi). Khi G2 chạm vào cùng ô nhớ mà Vector Clock của G2 không đứng sau G1 (thiếu quan hệ happens-before) và có ít nhất 1 bên Ghi, TSan bắt quả tang ngay — kể cả khi 2 luồng không đụng nhau ở đúng cùng 1 nano-giây vật lý!</li>
+          <li data-n="3/3">Bước 3 — 4 lý do kinh điển khiến CI xanh mà Prod vẫn nổ: (1) Test trên CI chỉ test luồng thành công tuần tự, không kích hoạt đồng thời nhánh lỗi/timeout/cache-eviction nơi có code ghi map chung; (2) Máy runner CI ít vCPU hoặc tải giả lập chỉ gửi 1 request nên không tạo ra hai goroutine song song chạm chung đối tượng; (3) Mỗi ô 8B chỉ giữ tối đa 4 dấu vết Shadow Words — nếu bị 4 lệnh đọc hợp lệ ghi đè trước khi kẻ phạm lỗi xuất hiện, dấu vết cũ có thể bị đẩy trôi; (4) Biến chia sẻ nằm sau cờ feature-flag chỉ bật ở Production.</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước TSan">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Điểm cộng ăn điểm Senior: Nhờ thuật toán <a class="ve-term" href="concepts/race-detector-tsan.html#sec-hb" data-term="happens-before">Happens-Before</a> bằng Vector Clocks, TSan có <b>0% báo động giả (Zero False Positives)</b> — hễ <code>-race</code> đã kêu là chắc chắn 100% code có lỗi thật!</figcaption>
+    </figure>
+  </section>
+
+  <section id="q3">
+    <div class="sec-head">
+      <p class="ve-label caps">Active Recall Q3 · 500k RPS WAF trên 64-Core: RWMutex vs atomic.Pointer[T]</p>
+      <h2>Một bộ luật tường lửa WAF trong RAM được đọc ở tốc độ 500.000 RPS trên máy chủ 64 nhân dùng <code>sync.RWMutex</code>. Tại sao <code>RLock()</code> lại làm tụt thông lượng thê thảm trên 64 nhân, và <code>atomic.Pointer[T]</code> giải quyết dứt điểm thế nào?</h2>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip risk">★ Chìa khóa thị giác 1 câu (Visual Key Anchor)</span>
+      <p><a class="ve-term" href="concepts/rwmutex-cacheline-atomic.html#sec-rw" data-term="rwmutex">RWMutex.RLock()</a> mang tiếng là "khóa đọc" nhưng lại bắt 64 nhân CPU thực hiện <b>1 triệu lệnh GHI nguyên tử/giây</b> (<code>+1</code> lúc vào, <code>-1</code> lúc ra) vào <b>cùng một biến đếm <code>readerCount</code></b>, gây bão <a class="ve-term" href="concepts/rwmutex-cacheline-atomic.html#sec-bounce" data-term="cache-line">Cache-Line Bouncing</a> 64 byte; chuyển sang <a class="ve-term" href="concepts/rwmutex-cacheline-atomic.html#sec-atomicptr" data-term="atomic-pointer">atomic.Pointer[T]</a> biến đường đọc thành <b>100% đọc thuần túy tại L1 Cache của riêng từng nhân</b>!</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-q3-waf">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 270" role="img" aria-label="So sánh trực tiếp 64 nhân CPU tranh giành ghi biến readerCount trong RWMutex với 64 nhân đọc song song từ L1 Cache nhờ atomic.Pointer">
+          <rect class="ve-bnd" x="20" y="16" width="435" height="236" rx="6"/>
+          <text class="ve-bnd-t" x="36" y="40">CÁCH CŨ · SYNC.RWMUTEX.RLOCK() Ở 500K RPS</text>
+
+          <rect class="ve-bnd" x="485" y="16" width="435" height="236" rx="6"/>
+          <text class="ve-bnd-t" x="501" y="40">CÁCH CHUẨN · ATOMIC.POINTER[RULESET] (COW)</text>
+
+          <g class="ve-n" data-s="0 1 2">
+            <rect class="sh" x="42" y="60" width="390" height="80" rx="6"/>
+            <text x="237" y="92">RLock() + RUnlock() = 2 lệnh GHI Atomic!</text>
+            <text class="sub" x="237" y="120">atomic.AddInt32(&amp;rw.readerCount, +1 / -1)</text>
+          </g>
+          <g class="ve-n" data-s="0 2">
+            <rect class="sh" x="42" y="156" width="390" height="80" rx="6"/>
+            <text x="237" y="188">✕ Bão MESI Invalidate trên 64 lõi CPU!</text>
+            <text class="sub" x="237" y="216">1.000.000 lần giật khối 64B qua lại mỗi giây</text>
+          </g>
+
+          <g class="ve-n is-key" data-s="0 1 2">
+            <rect class="sh" x="508" y="60" width="390" height="80" rx="6"/>
+            <text x="703" y="92">rules := rulesPtr.Load() (0 lệnh Ghi!)</text>
+            <text class="sub" x="703" y="120">✓ Cache Line nằm yên trạng thái Shared (L1)</text>
+          </g>
+          <g class="ve-n is-key" data-s="0 2">
+            <rect class="sh" x="508" y="156" width="390" height="80" rx="6"/>
+            <text x="703" y="188">Cập nhật luật: Copy-on-Write + Store()</text>
+            <text class="sub" x="703" y="216">✓ Tạo bản bất biến mới ở nền rồi tráo con trỏ</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/2">Sự thật vật lý bên dưới RLock(): Để người ghi (Lock) biết hiện có bao nhiêu người đang đọc, mỗi cú RLock() phải chạy lệnh phần cứng LOCK XADD cộng +1 vào rw.readerCount, và RUnlock() lại trừ -1. Ở 500k RPS, dù KHÔNG HỀ CÓ AI GHI LUẬT MỚI, hệ thống vẫn nện 1.000.000 lệnh ghi độc quyền mỗi giây lên đúng một dòng Cache 64 byte!</li>
+          <li data-n="2/2">Cách atomic.Pointer[Ruleset] giải phóng toàn bộ 64 nhân: Vì luật WAF đọc 500.000 lần/giây nhưng chỉ cập nhật vài giây/phút một lần, ta biến struct Ruleset thành bất biến (immutable). Người đọc chỉ gọi rulesPtr.Load() — CPU đọc thẳng từ L1 Cache nội bộ trong ~1 nano-giây mà không vô hiệu hóa cache của 63 nhân kia! Khi có luật mới, 1 goroutine nền dựng xong bản Ruleset mới hoàn chỉnh rồi gọi rulesPtr.Store(newRules) tráo con trỏ trong 1 chu kỳ.</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước WAF 64 nhân">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Các request cũ đang kiểm tra dở bản <code>Ruleset</code> cũ vẫn đọc an toàn không đụng chạm ai; ngay khi chúng kết thúc, Garbage Collector tự động dọn bản cũ!</figcaption>
+    </figure>
+
+    <h3>Phòng Thử Tải Trực Tiếp · Kéo số nhân CPU từ 4 lên 64 để cảm nhận cơn bão Cache-Line Bouncing</h3>
+    <figure id="fig-q3-live">
+      <div id="q3-live-mount"></div>
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 920 195" role="img" aria-label="Biểu đồ tương tác so sánh thông lượng thực tế đạt được giữa sync.RWMutex và atomic.Pointer khi tăng số nhân CPU tới 64">
+          <text class="svg-title" x="20" y="34">1. Dùng sync.RWMutex.RLock() (Bị giật Cache Line)</text>
+          <text id="q3-rw-lbl" class="svg-mono" x="900" y="34" text-anchor="end"></text>
+          <rect class="bar-bg" x="20" y="48" width="880" height="28" rx="4"/>
+          <rect id="q3-bar-rw" class="bar-risk" x="20" y="48" width="240" height="28" rx="4"/>
+
+          <text class="svg-title" x="20" y="110">2. Dùng atomic.Pointer[Ruleset].Load()</text>
+          <text id="q3-at-lbl" class="svg-mono" x="900" y="110" text-anchor="end"></text>
+          <rect class="bar-bg" x="20" y="124" width="880" height="28" rx="4"/>
+          <rect id="q3-bar-at" class="bar-ok" x="20" y="124" width="760" height="28" rx="4"/>
+
+          <text id="q3-note" class="svg-sub" x="20" y="178"></text>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Mô hình định lượng minh họa (illustrative): Trên máy đa socket NUMA 64 nhân, chi phí truyền thông điệp MESI Invalidate xuyên bus giữa các cụm nhân làm thông lượng của một <code>RWMutex</code> nóng thậm chí <b>thấp hơn lúc chạy trên 8 nhân</b>!</figcaption>
+    </figure>
+
+    <details>
+      <summary>Xem mẫu code Go chuẩn Production: WAF Ruleset không khóa với atomic.Pointer[Ruleset]</summary>
+      <pre><code>type Ruleset struct {
+    Version   int64
+    BlockedIP map[string]struct{} // TUYỆT ĐỐI KHÔNG SỬA sau khi đã Store()!
+}
+
+type WAFEngine struct {
+    current atomic.Pointer[Ruleset]
+    writeMu sync.Mutex // Chỉ khóa giữa những lần nạp luật mới ở nền (hiếm)
+}
+
+// Đường nóng 500.000 RPS trên 64 nhân: 0 khóa, 0 ghi bộ nhớ, 0 cache bouncing!
+func (w *WAFEngine) IsBlocked(ip string) bool {
+    rs := w.current.Load()
+    if rs == nil {
+        return false
+    }
+    _, blocked := rs.BlockedIP[ip]
+    return blocked
+}
+
+// Đường cập nhật định kỳ (Copy-on-Write): Dựng xong bản mới tinh rồi tráo 1 phát!
+func (w *WAFEngine) Reload(addIPs []string) {
+    w.writeMu.Lock()
+    defer w.writeMu.Unlock()
+
+    old := w.current.Load()
+    nextMap := make(map[string]struct{}, len(addIPs)+1024)
+    if old != nil {
+        for k := range old.BlockedIP {
+            nextMap[k] = struct{}{}
+        }
+    }
+    for _, ip := range addIPs {
+        nextMap[ip] = struct{}{}
+    }
+    w.current.Store(&amp;Ruleset{Version: time.Now().UnixNano(), BlockedIP: nextMap})
+}</code></pre>
+    </details>
+
+    <div class="interview-box">
+      <span class="chip info">Điểm chốt hạ Phần 1 trước khi sang Phần 2 (Q4–Q7)</span>
+      <h3>3 câu thần chú ghi điểm tuyệt đối ở Q1–Q3</h3>
+      <ul>
+        <li><b>Q1:</b> Nhắc đủ bộ tứ <code>buf + sendq/recvq (*sudog) + lock + sendDirect stack-to-stack copy</code>, và cặp bài trùng <code>Normal (ưu tiên goroutine đang spin trên CPU) ↔ Starvation (> 1ms trao khóa thẳng FIFO cứu p99)</code>.</li>
+        <li><b>Q2:</b> Nêu rõ TSan dùng <code>Compiler Instrumentation + 4 Shadow Words / 8-byte + Vector Clocks (Happens-Before)</code> nên không có báo giả, nhưng hoàn toàn phụ thuộc vào <b>độ phủ nhánh thực thi đồng thời thực tế</b>.</li>
+        <li><b>Q3:</b> Chỉ thẳng thủ phạm là lệnh <code>atomic.AddInt32(&amp;rw.readerCount)</code> gây <b>False Write Contention / MESI Cache-Line Bouncing</b> trên 64 nhân, rồi đóng đinh giải pháp <b>Immutable Snapshot + <code>atomic.Pointer[T]</code> Copy-on-Write</b>.</li>
+      </ul>
+      <p><a class="concept-back-btn" href="q4-q7.html">Tiếp tục sang Phần 2 (Active Recall Q4–Q7) →</a></p>
+    </div>
+  </section>
+</main>
+<script src="assets/glossary.js"></script>
+<script>
+(function () {
+  var mount = document.getElementById("q3-live-mount");
+  if (!mount) return;
+
+  mount.innerHTML =
+    '<div class="live-controls">' +
+      '<label>1. Số nhân CPU hoạt động đồng thời <span class="val-readout" id="q3-v-cores">64 nhân</span>' +
+        '<input id="q3-in-cores" type="range" min="4" max="64" step="4" value="64"></label>' +
+      '<label>2. Lưu lượng yêu cầu mục tiêu vào WAF <span class="val-readout" id="q3-v-rps">500k RPS</span>' +
+        '<input id="q3-in-rps" type="range" min="100" max="800" step="50" value="500"></label>' +
+    '</div>';
+
+  var iCores = document.getElementById("q3-in-cores");
+  var iRps = document.getElementById("q3-in-rps");
+
+  function upd() {
+    var cores = Number(iCores.value);
+    var targetK = Number(iRps.value);
+    document.getElementById("q3-v-cores").textContent = cores + " nhân";
+    document.getElementById("q3-v-rps").textContent = targetK + "k RPS";
+
+    var rwCapK;
+    if (cores <= 8) {
+      rwCapK = cores * 55;
+    } else {
+      rwCapK = Math.max(135, Math.round(440 - (cores - 8) * 5.2));
+    }
+    var rwActualK = Math.min(targetK, rwCapK);
+    var atCapK = cores * 45;
+    var atActualK = Math.min(targetK, atCapK);
+
+    var rwStuck = rwActualK < targetK;
+    document.getElementById("q3-rw-lbl").textContent = rwStuck
+      ? ("✕ Nghẽn trần ở ~" + rwActualK + "k / " + targetK + "k RPS (p99 vọt ~18 ms)")
+      : ("✓ Đạt " + rwActualK + "k RPS (ít nhân nên ít giật cache)");
+    document.getElementById("q3-at-lbl").textContent =
+      "✓ Đạt trọn " + atActualK + "k RPS (p99 < 0.2 ms, 0 cache bouncing)";
+
+    var maxScale = 800;
+    var wRw = Math.max(18, Math.min(880, Math.round((rwActualK / maxScale) * 880)));
+    var wAt = Math.max(18, Math.min(880, Math.round((atActualK / maxScale) * 880)));
+
+    var barRw = document.getElementById("q3-bar-rw");
+    barRw.setAttribute("width", String(wRw));
+    barRw.setAttribute("class", rwStuck ? "bar-risk" : "bar-warn");
+    document.getElementById("q3-bar-at").setAttribute("width", String(wAt));
+
+    document.getElementById("q3-note").textContent = cores >= 32
+      ? ("Ở " + cores + " nhân, biến đếm readerCount bị bắn ~" + (rwActualK * 2) + "k lệnh ghi atomic/giây xuyên các cụm L1/L2 Cache!")
+      : ("Ở " + cores + " nhân va chạm cache line còn nhẹ; hãy kéo thanh trượt lên 48–64 nhân để thấy cú sụp đổ của RWMutex!");
+  }
+
+  iCores.addEventListener("input", upd);
+  iRps.addEventListener("input", upd);
+  upd();
+})();
+</script>
+</body>
+</html>

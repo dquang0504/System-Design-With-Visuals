@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Phần 2 · Go Concurrency Primitives: errgroup, select ch=nil, Bảng 9 ô Channel &amp; Bug AI (Q4–Q7)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .vkey-box {
+    background: var(--surface);
+    border: 1.5px solid var(--border-bright);
+    border-radius: var(--r-2);
+    padding: var(--s-4);
+    margin: var(--s-4) 0;
+  }
+  .vkey-box p { margin: var(--s-2) 0 0 0; max-width: 74ch; }
+  .interview-box {
+    background: var(--surface);
+    border: 1.5px solid var(--accent);
+    border-radius: var(--r-2);
+    padding: var(--s-4);
+    margin: var(--s-5) 0;
+  }
+  .interview-box h3 { margin-top: var(--s-2); }
+  .interview-box li, .interview-box p { max-width: 80ch; }
+  details {
+    margin: var(--s-3) 0;
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    padding: var(--s-2) var(--s-4);
+  }
+  details summary { cursor: pointer; font-weight: 600; }
+  details pre { overflow-x: auto; }
+  .matrix-wrap { overflow-x: auto; margin: 14px 0; }
+  .chan-matrix {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+  }
+  .chan-matrix th, .chan-matrix td {
+    border: 1px solid var(--border-bright);
+    padding: 10px 12px;
+    text-align: left;
+    vertical-align: top;
+  }
+  .chan-matrix th {
+    background: var(--bg);
+    font-family: var(--font-mono);
+    font-size: 13px;
+  }
+  .sim-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin: 12px 0;
+  }
+  .sim-btn {
+    font: 600 12.5px var(--font-mono);
+    padding: 9px 10px;
+    border-radius: var(--r-1);
+    border: 1px solid var(--border-bright);
+    background: var(--surface);
+    color: var(--text);
+    cursor: pointer;
+    text-align: center;
+  }
+  .sim-btn[aria-pressed="true"], .sim-btn:hover {
+    border-color: var(--accent);
+    background: var(--accent-dim);
+  }
+  .svg-h { fill: var(--text); font: 600 15px var(--font-body); }
+  .svg-m { fill: var(--text-dim); font: 500 14px var(--font-mono); }
+  .b-ok { fill: color-mix(in srgb, var(--ok) 18%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  .b-warn { fill: color-mix(in srgb, var(--warn) 20%, var(--surface)); stroke: var(--warn); stroke-width: 2; }
+  .b-risk { fill: color-mix(in srgb, var(--risk) 22%, var(--surface)); stroke: var(--risk); stroke-width: 2; }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <nav class="concept-nav-pills" aria-label="Các phần của bộ học liệu">
+    <a href="index.html">Phần 1 · Nền tảng + Q1–Q3</a>
+    <a href="q4-q7.html" aria-current="page">Phần 2 · Q4–Q7</a>
+    <a href="t1-t5-e1.html">Phần 3 · Trade-off T1–T5 &amp; Explain 60s</a>
+  </nav>
+</div>
+<nav class="ve-toc" data-layout="side" aria-label="Mục lục Phần 2">
+  <div>
+    <a href="#q4">Q4 · Bẫy errgroup sau Wait()</a>
+    <a href="#q5">Q5 · select &amp; Mẹo ch = nil</a>
+    <a href="#q6">Q6 · Ma trận 9 ô Channel</a>
+    <a href="#q7">Q7 · 3 Bug Đồng Thời của AI</a>
+  </div>
+  <span class="pos"></span>
+</nav>
+<main>
+  <header id="top-p2">
+    <p class="eyebrow">Phần 2 / 3 · Active Recall Q4 – Q7 · Những Cái Bẫy Tinh Vi Trong Production</p>
+    <h1>Vì sao <code>errgroup.Wait()</code> thành công rực rỡ mà câu SQL ngay bên dưới lại chết 100%, và một biến <code>ch = nil</code> cứu lõi CPU khỏi bị thiêu cháy thế nào?</h1>
+    <p class="lead">Phần này tập trung vào 4 tình huống thực chiến mà cả ứng viên Senior lẫn AI Coding Agent thường xuyên sập bẫy. Rê chuột vào các từ có gạch chấm bi như <a class="ve-term" href="concepts/errgroup-waitgroup-traps.html#sec-errgroup" data-term="errgroup-ctx">errgroup.WithContext</a>, <a class="ve-term" href="concepts/select-nil-channel-table.html#sec-niltrick" data-term="nil-channel">Nil Channel Trick</a> hay <a class="ve-term" href="concepts/errgroup-waitgroup-traps.html#sec-copylock" data-term="value-mutex">Value-Receiver Mutex</a> để xem tóm tắt nhanh!</p>
+  </header>
+
+  <section id="q4">
+    <div class="sec-head">
+      <p class="ve-label caps">Active Recall Q4 · Bẫy tái sử dụng Context của errgroup sau g.Wait()</p>
+      <h2>Fan-out RPC dùng <code>errgroup.WithContext(ctx)</code> + <code>SetLimit(8)</code>: Tại sao dùng lại context sinh ra từ <code>errgroup</code> SAU KHI <code>g.Wait()</code> trả về lại làm thất bại toàn bộ lệnh gọi Database phía sau?</h2>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip risk">★ Chìa khóa thị giác 1 câu (Visual Key Anchor)</span>
+      <p>Hàm <code>g.Wait()</code> của <a class="ve-term" href="concepts/errgroup-waitgroup-traps.html#sec-errgroup" data-term="errgroup-ctx">errgroup.WithContext</a> được lập trình để <b>LUÔN gọi <code>g.cancel()</code> xé bỏ tờ vé <code>gCtx</code> ngay trước dòng <code>return</code></b> (dù cả 8 RPC thành công 100% không có lỗi!) nhằm giải phóng con trỏ khỏi context cha — ai ghi đè biến <code>ctx</code> cha bằng <code>gCtx</code> sẽ cầm một tờ vé đã chết đi gọi Database!</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-q4-eg">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 275" role="img" aria-label="Sơ đồ 3 bước cho thấy lỗi ghi đè biến ctx bằng context của errgroup làm hỏng lệnh gọi DB sau g.Wait">
+          <path class="ve-e" data-s="1" d="M295 138H345"/>
+          <path class="ve-e is-hot" data-s="2 3" d="M625 138H675"/>
+
+          <g class="ve-n" data-s="0 1 2 3">
+            <rect class="sh" x="20" y="72" width="275" height="132" rx="6"/>
+            <text x="157" y="108">1. Khởi tạo + SetLimit(8)</text>
+            <text class="sub" x="157" y="136">Lỗi quen tay: g, ctx := ...</text>
+            <text class="sub" x="157" y="162">(Đè mất biến ctx cha gốc!)</text>
+            <text class="sub" x="157" y="186">8 RPC chạy xong: err == nil</text>
+          </g>
+
+          <g class="ve-n is-key" data-s="0 2 3">
+            <rect class="sh" x="345" y="72" width="280" height="132" rx="6"/>
+            <text x="485" y="108">2. Dòng cuối của g.Wait()</text>
+            <text class="sub" x="485" y="136">g.wg.Wait() đã xong xuôi</text>
+            <text class="sub" x="485" y="162">Luôn gọi: g.cancel(g.err)</text>
+            <text class="sub" x="485" y="186">→ Đóng kênh gCtx.Done() ngay!</text>
+          </g>
+
+          <g class="ve-n ve-at" data-s="2">
+            <rect class="sh" x="675" y="72" width="245" height="132" rx="6"/>
+            <text x="797" y="108">3A. Gọi DB bằng gCtx</text>
+            <text class="sub" x="797" y="136">db.ExecContext(ctx, query)</text>
+            <text class="sub" x="797" y="162">✕ Chết 100% mọi request:</text>
+            <text class="sub" x="797" y="186">"context canceled"</text>
+          </g>
+
+          <g class="ve-n is-key ve-at" data-s="0 3">
+            <rect class="sh" x="675" y="72" width="245" height="132" rx="6"/>
+            <text x="797" y="108">3B. Đặt tên riêng gCtx</text>
+            <text class="sub" x="797" y="136">g, gCtx := WithContext(ctx)</text>
+            <text class="sub" x="797" y="162">✓ Sau Wait dùng lại ctx cha:</text>
+            <text class="sub" x="797" y="186">db.ExecContext(ctx, query)</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/3">Bước 1 — Cú gài bẫy từ cách đặt tên biến: Lập trình viên viết 'g, ctx := errgroup.WithContext(ctx)' khiến biến ctx mới (vốn là context con của nhóm) che khuất hoàn toàn biến ctx gốc của HTTP/gRPC Handler. g.SetLimit(8) dùng một buffered channel kích thước 8 làm semaphore giới hạn tối đa 8 goroutine hoạt động cùng lúc.</li>
+          <li data-n="2/3">Bước 2 — Cơ chế chống rò rỉ của errgroup: Để tháo node cancelCtx con ra khỏi map children của context cha (tránh rò rỉ bộ nhớ nếu context cha sống lâu), hàm g.Wait() VÔ ĐIỀU KIỆN gọi g.cancel() ngay sau khi g.wg.Wait() kết thúc — bất kể có lỗi hay thành công 100%!</li>
+          <li data-n="3/3">Bước 3 — Cách viết bất khả xâm phạm: Luôn đặt tên rõ ràng 'g, gCtx := errgroup.WithContext(ctx)'. Chỉ truyền gCtx vào bên trong các hàm chạy trong g.Go(...); ngay sau dòng 'if err := g.Wait(); err != nil', mọi lệnh lưu DB hoặc trả kết quả đều dùng biến ctx cha gốc!</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước Q4">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Một chi tiết phụ hay được hỏi kèm <code>SetLimit(8)</code>: Hàm <code>g.Go(fn)</code> sẽ <b>chặn ngay tại goroutine cha</b> khi đã đủ 8 goroutine đang chạy — tức là nó không đẻ hàng vạn goroutine nằm chờ sẵn trên RAM!</figcaption>
+    </figure>
+
+    <details>
+      <summary>Xem đối chiếu code Lỗi Shadowing ctx vs Code Chuẩn với gCtx</summary>
+      <pre><code>// ✕ SAI LẦM CHÍ MẠNG: Ghi đè tên biến ctx cha!
+func EnrichAndSaveBad(ctx context.Context, db *sql.DB, ids []string) error {
+    g, ctx := errgroup.WithContext(ctx) // &lt;-- Đè mất biến ctx gốc!
+    g.SetLimit(8)
+    for _, id := range ids {
+        id := id
+        g.Go(func() error { return callPartnerRPC(ctx, id) })
+    }
+    if err := g.Wait(); err != nil { // &lt;-- g.Wait() LUÔN gọi cancel() hủy ctx này!
+        return err
+    }
+    // Dòng dưới đây THẤT BẠI 100% với lỗi context.Canceled!
+    _, err := db.ExecContext(ctx, "INSERT INTO audit_logs VALUES ('ok')")
+    return err
+}
+
+// ✓ CHUẨN PRODUCTION: Tách bạch gCtx (trong nhóm) và ctx (của cả request)
+func EnrichAndSaveGood(ctx context.Context, db *sql.DB, ids []string) error {
+    g, gCtx := errgroup.WithContext(ctx)
+    g.SetLimit(8)
+    for _, id := range ids {
+        id := id
+        g.Go(func() error { return callPartnerRPC(gCtx, id) })
+    }
+    if err := g.Wait(); err != nil {
+        return err
+    }
+    _, err := db.ExecContext(ctx, "INSERT INTO audit_logs VALUES ('ok')") // ✓ Dùng ctx cha!
+    return err
+}</code></pre>
+    </details>
+  </section>
+
+  <section id="q5">
+    <div class="sec-head">
+      <p class="ve-label caps">Active Recall Q5 · Ruột lệnh select &amp; Mẹo ch = nil chống quay 100% CPU</p>
+      <h2>Lệnh <code>select</code> đánh giá nhiều nhánh cùng sẵn sàng như thế nào, và tại sao gán biến channel đã đóng thành <code>nil</code> trong vòng lặp <code>select</code> đa kênh lại chặn đứng được lỗi đốt 100% CPU?</h2>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip ok">★ Chìa khóa thị giác 1 câu (Visual Key Anchor)</span>
+      <p><a class="ve-term" href="concepts/select-nil-channel-table.html#sec-select" data-term="select-stmt">runtime.selectgo</a> dùng <b>2 danh sách tách biệt</b> — <b>xáo bài ngẫu nhiên (<code>pollorder</code>)</b> để chọn nhánh công bằng không bỏ đói ai và <b>sắp theo địa chỉ RAM tăng dần (<code>lockorder</code>)</b> để khóa các channel không bao giờ bị deadlock chéo; còn khi 1 channel đóng lại, nó biến thành <b>cái vòi xả giá trị 0 không bao giờ chặn</b> nên phải <b>rút phích cắm gán <a class="ve-term" href="concepts/select-nil-channel-table.html#sec-niltrick" data-term="nil-channel">ch = nil</a></b> để <code>select</code> lờ hẳn nhánh đó đi!</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-q5-sel">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 275" role="img" aria-label="Cơ chế pollorder và lockorder bên trong selectgo cùng hiệu ứng gán ch = nil tắt vòng lặp 100 phần trăm CPU">
+          <rect class="ve-bnd" x="20" y="16" width="435" height="242" rx="6"/>
+          <text class="ve-bnd-t" x="36" y="40">BÊN TRONG SELECTGO: XÁO BÀI &amp; KHÓA ĐỊA CHỈ</text>
+
+          <rect class="ve-bnd" x="485" y="16" width="435" height="242" rx="6"/>
+          <text class="ve-bnd-t" x="501" y="40">GỘP 2 KÊNH: ĐỐT 100% CPU VS MẸO CH = NIL</text>
+
+          <g class="ve-n" data-s="0 1 2 3">
+            <rect class="sh" x="42" y="60" width="390" height="82" rx="6"/>
+            <text x="237" y="92">1. pollorder (Trộn bằng fastrandn)</text>
+            <text class="sub" x="237" y="120">Cả 3 nhánh cùng có hàng → Bốc ngẫu nhiên 1/3!</text>
+          </g>
+          <g class="ve-n" data-s="0 1 2 3">
+            <rect class="sh" x="42" y="158" width="390" height="82" rx="6"/>
+            <text x="237" y="190">2. lockorder (Sắp theo địa chỉ *hchan)</text>
+            <text class="sub" x="237" y="218">Khóa 0x100 trước 0x200 → Chặn chết AB-BA!</text>
+          </g>
+
+          <g class="ve-n ve-at" data-s="2">
+            <rect class="sh" x="508" y="60" width="390" height="180" rx="6"/>
+            <text x="703" y="102">✕ KHI QUÊN GÁN ch1 = nil:</text>
+            <text class="sub" x="703" y="134">close(ch1) xong → &lt;-ch1 LUÔN SẴN SÀNG!</text>
+            <text class="sub" x="703" y="164">Trả ngay (0, false) trong 0 nano-giây</text>
+            <text class="sub" x="703" y="194">→ Quay điên cuồng 50 triệu vòng/s (100% CPU!)</text>
+          </g>
+
+          <g class="ve-n is-key ve-at" data-s="0 1 3">
+            <rect class="sh" x="508" y="60" width="390" height="180" rx="6"/>
+            <text x="703" y="102">✓ KHI VIẾT if !ok { ch1 = nil }:</text>
+            <text class="sub" x="703" y="134">Channel nil luôn BLOCK vĩnh viễn</text>
+            <text class="sub" x="703" y="164">→ selectgo tự động BỎ QUA nhánh nil!</text>
+            <text class="sub" x="703" y="194">→ Goroutine ngủ êm (0% CPU) chờ riêng ch2!</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/3">Cơ chế đánh giá công bằng của select: Mỗi lần bước vào select (không tính trường hợp 1 case tối ưu), runtime tạo mảng pollorder hoán vị giả ngẫu nhiên các nhánh không nil để chống bỏ đói (nếu viết từ trên xuống dưới thì nhánh đầu sẽ ăn hết 100%!), đồng thời khóa các hchan.lock theo thứ tự địa chỉ bộ nhớ tăng dần (lockorder) để 2 goroutine cùng select ngược thứ tự không khóa chéo nhau.</li>
+          <li data-n="2/3">Tai nạn đốt 100% CPU: Trong vòng lặp gộp luồng từ ch1 và ch2, ngay khi ch1 được đóng trước, nhánh 'case v, ok := &lt;-ch1' lập tức trở thành nhánh LUÔN SẴN SÀNG (vì đọc channel đã đóng không bao giờ chặn mà trả ngay giá trị zero + ok=false!). Nếu ch2 đang im ắng chờ mạng, vòng for-select sẽ quay không nghỉ đốt sạch 100% lõi CPU!</li>
+          <li data-n="3/3">Thuốc giải thần tốc 'ch1 = nil': Vì thao tác gửi/nhận trên biến channel nil luôn chặn vĩnh viễn, hàm selectgo bỏ qua mọi nhánh có channel == nil ngay từ bước đầu tiên! Kết hợp điều kiện vòng lặp 'for ch1 != nil || ch2 != nil', vòng lặp sẽ tự thoát sạch đẹp ngay khi cả 2 kênh đều đóng.</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước Q5">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Kỹ thuật gán biến channel cục bộ qua lại giữa <code>realCh</code> và <code>nil</code> cũng được dùng rất nhiều để <b>bật/tắt động một nhánh gửi</b> trong State Machine mà không cần tách 2 khối <code>select</code> lặp code!</figcaption>
+    </figure>
+
+    <details>
+      <summary>Xem mẫu code Go chuẩn: Gộp 2 luồng Channel với mẹo gán ch = nil</summary>
+      <pre><code>func MergeTwoStreams(ctx context.Context, ch1, ch2 &lt;-chan Event) error {
+    for ch1 != nil || ch2 != nil {
+        select {
+        case &lt;-ctx.Done():
+            return ctx.Err()
+        case ev, ok := &lt;-ch1:
+            if !ok {
+                ch1 = nil // ✓ Tắt hẳn nhánh ch1 trong các vòng select kế tiếp!
+                continue
+            }
+            process(ev)
+        case ev, ok := &lt;-ch2:
+            if !ok {
+                ch2 = nil // ✓ Tắt hẳn nhánh ch2! Khi cả ch1 &amp; ch2 đều nil, vòng for kết thúc!
+                continue
+            }
+            process(ev)
+        }
+    }
+    return nil
+}</code></pre>
+    </details>
+  </section>
+
+  <section id="q6">
+    <div class="sec-head">
+      <p class="ve-label caps">Active Recall Q6 · Bảng Cửu Chương 9 Ô Trạng Thái Channel</p>
+      <h2>Nêu chính xác hành vi (<code>block</code>, <code>panic</code>, hay <code>succeed</code>) của 3 thao tác <code>send</code>, <code>receive</code>, và <code>close</code> trên 3 trạng thái channel: <code>nil</code>, <code>open</code>, và <code>closed</code></h2>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip info">★ Chìa khóa thị giác 1 câu (Visual Key Anchor)</span>
+      <p>Chỉ cần nhớ <b>3 câu vè bất biến</b> trong <a class="ve-term" href="concepts/select-nil-channel-table.html#sec-table" data-term="chan-table">Bảng 9 ô Channel</a>: <b>(1) Đụng tới <code>nil</code> thì Đọc/Ghi đứng ngủ mãi mãi, nhưng Đóng thì Nổ Panic</b>; <b>(2) Đã <code>closed</code> thì Ghi hoặc Đóng lại đều Nổ Panic</b>; <b>(3) Chỉ riêng Đọc từ <code>closed</code> là KHÔNG BAO GIỜ CHẶN — hút cạn <code>buf</code> rồi trả mãi <code>(zero, false)</code>!</b></p>
+    </div>
+
+    <div class="matrix-wrap">
+      <table class="chan-matrix" aria-label="Bảng ma trận 3 nhân 3 hành vi của Channel trong Go">
+        <thead>
+          <tr>
+            <th>Thao tác \ Trạng thái</th>
+            <th>1. <code>nil</code> channel (<code>var ch chan T</code>)</th>
+            <th>2. <code>open</code> channel (<code>make(chan T, N)</code>)</th>
+            <th>3. <code>closed</code> channel (đã gọi <code>close(ch)</code>)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th>Gửi (<code>ch &lt;- v</code>)</th>
+            <td><span class="chip warn">BLOCK MÃI MÃI</span><br>Đứng ngủ vĩnh viễn (bị bỏ qua trong <code>select</code>).</td>
+            <td><span class="chip ok">THÀNH CÔNG hoặc BLOCK</span><br>Ghi vào <code>recvq</code>/<code>buf</code>; nếu đầy thì chờ ở <code>sendq</code>.</td>
+            <td><span class="chip risk">✕ PANIC!</span><br><code>send on closed channel</code></td>
+          </tr>
+          <tr>
+            <th>Nhận (<code>v, ok := &lt;-ch</code>)</th>
+            <td><span class="chip warn">BLOCK MÃI MÃI</span><br>Đứng ngủ vĩnh viễn (cơ sở của mẹo <code>ch = nil</code>!).</td>
+            <td><span class="chip ok">THÀNH CÔNG hoặc BLOCK</span><br>Lấy <code>(v, true)</code> nếu có hàng; trống thì chờ ở <code>recvq</code>.</td>
+            <td><span class="chip ok">✓ KHÔNG BAO GIỜ CHẶN</span><br>Đọc hết phần còn lại trong <code>buf</code> <code>(v, true)</code>, sau đó trả ngay <code>(zero, false)</code>!</td>
+          </tr>
+          <tr>
+            <th>Đóng (<code>close(ch)</code>)</th>
+            <td><span class="chip risk">✕ PANIC!</span><br><code>close of nil channel</code></td>
+            <td><span class="chip ok">✓ THÀNH CÔNG</span><br>Đặt <code>closed=1</code>, đánh thức sạch <code>recvq</code> (nhận 0) &amp; <code>sendq</code> (nổ panic!).</td>
+            <td><span class="chip risk">✕ PANIC!</span><br><code>close of closed channel</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Bàn Thử Trực Quan 9 Ô · Bấm chọn 1 trong 9 tình huống để xem phản ứng bên trong Runtime</h3>
+    <figure id="fig-q6-sim">
+      <div class="sim-grid" id="q6-btns"></div>
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 900 165" role="img" aria-label="Màn hình hiển thị kết quả runtime của từng tổ hợp thao tác trên channel">
+          <g id="q6-svg-out"></g>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Ba ô màu đỏ <b>PANIC</b> chính là lý do cho quy tắc thiết kế bất di bất dịch của Go: <b>Chỉ bên Gửi (hoặc 1 điều phối viên duy nhất chờ mọi bên gửi xong) mới có quyền gọi <code>close(ch)</code> — bên Nhận tuyệt đối không bao giờ đóng channel dữ liệu!</b></figcaption>
+    </figure>
+  </section>
+
+  <section id="q7">
+    <div class="sec-head">
+      <p class="ve-label caps">Active Recall Q7 · 3 Bug Đồng Thời Tinh Vi Mà AI Coding Agents Viết Hàng Ngày</p>
+      <h2>Những lỗi đồng thời tinh vi nào mà AI Coding Agent thường xuyên tạo ra với <code>sync.WaitGroup</code>, Value-Receiver <code>Mutex</code>, và đóng Channel từ nhiều người gửi — và cách bắt sạch chúng trên CI/Prod?</h2>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip warn">★ Chìa khóa thị giác 1 câu (Visual Key Anchor)</span>
+      <p>AI viết code nhìn biên dịch mượt như nhung nhưng hay gài <b>3 quả mìn nổ chậm</b>: <b>(1) Đặt <a class="ve-term" href="concepts/errgroup-waitgroup-traps.html#sec-wg" data-term="wg-trap">wg.Add(1)</a> bên trong <code>go func()</code></b> làm <code>wg.Wait()</code> thoát sớm khi con chưa kịp điểm danh; <b>(2) Thiếu dấu sao <code>*</code> ở <a class="ve-term" href="concepts/errgroup-waitgroup-traps.html#sec-copylock" data-term="value-mutex">Value-Receiver Mutex</a></b> làm mỗi lệnh tự photocopy một ổ khóa giả; và <b>(3) Cho nhiều worker cùng gọi <code>close(ch)</code></b> gây nổ dây chuyền!</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-q7-ai">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 265" role="img" aria-label="Ba nhóm lỗi đồng thời do AI sinh ra gồm WaitGroup race, Value-Receiver Mutex copy và Multi-sender channel close kèm công cụ chặn trên CI">
+          <g class="ve-n" data-s="0 1 2 3">
+            <rect class="sh" x="20" y="34" width="285" height="196" rx="6"/>
+            <text x="162" y="70">Bug 1 · sync.WaitGroup</text>
+            <text class="sub" x="162" y="102">✕ wg.Add(1) nằm TRONG go func</text>
+            <text class="sub" x="162" y="128">→ Đua với wg.Wait() (thoát sớm!)</text>
+            <text class="sub" x="162" y="156">✕ Quên defer wg.Done() khi lỗi</text>
+            <text class="sub" x="162" y="182">→ Treo vĩnh viễn cả Handler!</text>
+            <text class="sub" x="162" y="210">✓ Bắt: go test -race + goleak</text>
+          </g>
+
+          <g class="ve-n is-key" data-s="0 2 3">
+            <rect class="sh" x="327" y="34" width="285" height="196" rx="6"/>
+            <text x="470" y="70">Bug 2 · Value-Receiver Mutex</text>
+            <text class="sub" x="470" y="102">✕ func (s Store) Get() ...</text>
+            <text class="sub" x="470" y="128">→ Chép struct = Photo khóa mới!</text>
+            <text class="sub" x="470" y="156">2 luồng khóa 2 bản sao rời nhau</text>
+            <text class="sub" x="470" y="182">nhưng chọc chung 1 con trỏ map!</text>
+            <text class="sub" x="470" y="210">✓ Bắt 100%: go vet (copylocks)</text>
+          </g>
+
+          <g class="ve-n" data-s="0 3">
+            <rect class="sh" x="635" y="34" width="285" height="196" rx="6"/>
+            <text x="777" y="70">Bug 3 · Multi-Sender Close</text>
+            <text class="sub" x="777" y="102">✕ N worker cùng gọi close(out)</text>
+            <text class="sub" x="777" y="128">khi gặp lỗi hoặc xong việc</text>
+            <text class="sub" x="777" y="156">→ Panic: close of closed chan</text>
+            <text class="sub" x="777" y="182">&amp; send on closed chan!</text>
+            <text class="sub" x="777" y="210">✓ Sửa: Wait() xong mới close</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/3">Quả mìn số 1 (WaitGroup): AI rất hay viết 'go func() { wg.Add(1); ... }' hoặc đặt 'wg.Done()' ở cuối hàm không dùng defer. Nếu hàm return sớm vì lỗi, goroutine cha bị kẹt chết ở wg.Wait() mãi mãi (bắt bằng uber-go/goleak trong test); còn nếu Add nằm trong go func, bộ đếm chưa kịp tăng thì Wait() đã tưởng = 0 rồi đi tiếp (hoặc copy wg theo giá trị thay vì truyền *sync.WaitGroup!).</li>
+          <li data-n="2/3">Quả mìn số 2 (Copy Mutex): Khi AI thêm hàm helper kiểu 'func (c ConfigCache) Snapshot()' quên dấu sao *ConfigCache, mỗi lời gọi chép toàn bộ byte của sync.Mutex sang vùng nhớ mới, biến ổ khóa thành vô hình! Trình phân tích tĩnh 'go vet ./...' (luật copylocks) bắt gọn lỗi này ngay từ giây đầu tiên trên CI mà không cần chạy tải!</li>
+          <li data-n="3/3">Quả mìn số 3 (Nhiều người gửi tranh nhau đóng ống): Khi 8 worker cùng đẩy kết quả vào resCh, AI hay cho worker đầu tiên gặp lỗi gọi 'close(resCh)' để báo dừng — lập tức 7 worker còn lại vừa gửi vào là nổ 'panic: send on closed channel'! Cách sửa chuẩn: Báo dừng bằng 'cancel()' trên Context, còn đóng resCh phải giao cho 1 goroutine riêng: 'go func() { wg.Wait(); close(resCh) }()'!</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước Q7">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Bộ lưới chặn 3 tầng bắt buộc trong CI cho code có AI tham gia: <code>go vet ./...</code> (bắt <code>copylocks</code> &amp; biến vòng lặp) + <code>go test -race -count=5 ./...</code> + <code>goleak.VerifyTestMain(m)</code>!</figcaption>
+    </figure>
+
+    <details>
+      <summary>Xem mẫu code sửa chuẩn cả 3 lỗi AI trong một hàm Fan-out duy nhất</summary>
+      <pre><code>// ✓ MẪU CHUẨN KHÔNG BAO GIỜ RÒ RỈ HAY PANIC:
+type SafeCache struct {
+    mu   sync.Mutex          // Không bao giờ copy SafeCache theo giá trị!
+    data map[string]string
+}
+
+func (c *SafeCache) Set(k, v string) { // ✓ BẮT BUỘC có dấu sao con trỏ *SafeCache!
+    c.mu.Lock()
+    defer c.mu.Unlock()
+    c.data[k] = v
+}
+
+func FanOutCollect(ctx context.Context, urls []string) &lt;-chan string {
+    out := make(chan string)
+    var wg sync.WaitGroup
+
+    for _, u := range urls {
+        u := u
+        wg.Add(1) // ✓ 1. Add(1) ở goroutine cha TRƯỚC từ khóa 'go'!
+        go func() {
+            defer wg.Done() // ✓ 2. Dòng đầu tiên luôn là defer wg.Done()!
+            res, err := fetchURL(ctx, u)
+            if err != nil {
+                return
+            }
+            select {
+            case out &lt;- res:
+            case &lt;-ctx.Done(): // ✓ Không bao giờ bị kẹt gửi nếu người nhận bỏ cuộc!
+            }
+        }()
+    }
+
+    // ✓ 3. ĐÚNG MỘT điều phối viên duy nhất đóng channel sau khi mọi người gửi đã xong!
+    go func() {
+        wg.Wait()
+        close(out)
+    }()
+    return out
+}</code></pre>
+    </details>
+
+    <div class="interview-box">
+      <span class="chip ok">Hoàn thành trọn vẹn 7 câu Active Recall (Q1–Q7)!</span>
+      <h3>Bước sang Phần 3: 5 bài toán cân não Trade-offs (T1–T5) &amp; Phòng tập nói 60s (E1)</h3>
+      <p>Ở phần cuối, bạn sẽ tự kéo thanh trượt Tỷ lệ Đọc/Ghi để chọn giữa <code>RWMutex</code>, <code>atomic.Pointer</code> và <code>Sharded Map</code>, mổ xẻ khi nào <code>sync.Map</code> thắng/thua, cách chạy <code>-race</code> trên 1% Canary Pod ngoài đời thực, và luyện trả lời câu <b>E1</b> trong 60 giây không dính từ cấm!</p>
+      <p><a class="concept-back-btn" href="t1-t5-e1.html">Mở Phần 3 (Trade-offs T1–T5 &amp; Explain Back E1) →</a></p>
+    </div>
+  </section>
+</main>
+<script src="assets/glossary.js"></script>
+<script>
+(function () {
+  var CASES = [
+    { btn: "1. Send → nil", kind: "warn", h: "Gửi vào NIL channel → BLOCK MÃI MÃI", m1: "Goroutine gọi gopark() ngủ vĩnh viễn (không bao giờ tỉnh lại).", m2: "Ứng dụng: Trong select, gán outCh = nil giúp tắt tạm thời nhánh gửi!" },
+    { btn: "2. Recv ← nil", kind: "warn", h: "Nhận từ NIL channel → BLOCK MÃI MÃI", m1: "Chặn vĩnh viễn nên runtime.selectgo bỏ qua nhánh này hoàn toàn.", m2: "Ứng dụng: if !ok { ch = nil } dập tắt lỗi quay 100% CPU!" },
+    { btn: "3. Close(nil)", kind: "risk", h: "✕ PANIC: close of nil channel!", m1: "Đường ống chưa từng được make(chan) cấp phát hchan trên Heap.", m2: "Runtime báo panic ngay lập tức để phơi bày lỗi chưa khởi tạo." },
+    { btn: "4. Send → open", kind: "ok", h: "Gửi vào OPEN channel → THÀNH CÔNG hoặc BLOCK", m1: "Ưu tiên 1: sendDirect sang recvq. Ưu tiên 2: Chép vào mảng vòng buf.", m2: "Nếu buf đã đầy (hoặc unbuffered chưa ai nhận): Ngồi ghế chờ sendq!" },
+    { btn: "5. Recv ← open", kind: "ok", h: "Nhận từ OPEN channel → THÀNH CÔNG (v, true) hoặc BLOCK", m1: "Nếu có sẵn hàng trong buf hoặc có người chờ ở sendq: Nhận ngay ok=true.", m2: "Nếu trống không: Ngồi ghế chờ recvq và nhường CPU cho goroutine khác." },
+    { btn: "6. Close(open)", kind: "ok", h: "✓ Đóng OPEN channel → THÀNH CÔNG & Phát thanh!", m1: "Bật cờ hchan.closed = 1. Mọi người chờ trong recvq thức dậy nhận (0, false).", m2: "Cảnh báo: Nếu lúc đóng vẫn còn người nằm trong sendq, họ sẽ nổ PANIC!" },
+    { btn: "7. Send → closed", kind: "risk", h: "✕ PANIC: send on closed channel!", m1: "Kênh đã đóng cam kết không nhận thêm dữ liệu mới nữa.", m2: "Quy tắc vàng: Không bao giờ đóng channel từ phía người nhận hoặc từ nhiều worker!" },
+    { btn: "8. Recv ← closed", kind: "ok", h: "✓ Nhận từ CLOSED channel → KHÔNG BAO GIỜ CHẶN!", m1: "Nếu trong buf còn N món cũ: Trả lần lượt N món đó kèm ok = true.", m2: "Khi buf cạn sạch: Trả ngay lập tức (giá_trị_zero, ok = false) mãi mãi!" },
+    { btn: "9. Close(closed)", kind: "risk", h: "✕ PANIC: close of closed channel!", m1: "Xảy ra khi 2 goroutine cùng gọi close(ch) mà không đồng bộ.", m2: "Sửa bằng 1 điều phối viên wg.Wait() -> close(ch), hoặc bọc sync.Once cho kênh tín hiệu." }
+  ];
+
+  var wrap = document.getElementById("q6-btns");
+  var svg = document.getElementById("q6-svg-out");
+  if (!wrap || !svg) return;
+
+  wrap.innerHTML = CASES.map(function (c, i) {
+    return '<button type="button" class="sim-btn" data-i="' + i + '" aria-pressed="' + (i === 7 ? "true" : "false") + '">' + c.btn + '</button>';
+  }).join("");
+
+  function render(i) {
+    var c = CASES[i];
+    var cls = c.kind === "risk" ? "b-risk" : (c.kind === "warn" ? "b-warn" : "b-ok");
+    svg.innerHTML =
+      '<rect class="' + cls + '" x="20" y="16" width="860" height="132" rx="8"/>' +
+      '<text class="svg-h" x="450" y="54" text-anchor="middle">' + c.h + '</text>' +
+      '<text class="svg-m" x="450" y="88" text-anchor="middle">' + c.m1 + '</text>' +
+      '<text class="svg-m" x="450" y="118" text-anchor="middle">' + c.m2 + '</text>';
+  }
+
+  var btns = wrap.querySelectorAll("button");
+  for (var i = 0; i < btns.length; i++) {
+    btns[i].addEventListener("click", function () {
+      var idx = Number(this.getAttribute("data-i"));
+      for (var j = 0; j < btns.length; j++) btns[j].setAttribute("aria-pressed", btns[j] === this ? "true" : "false");
+      render(idx);
+    });
+  }
+  render(7);
+})();
+</script>
+</body>
+</html>

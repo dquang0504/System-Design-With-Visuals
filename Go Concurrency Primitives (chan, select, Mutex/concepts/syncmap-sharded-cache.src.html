@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 6 · Giải phẫu hai ngăn của sync.Map vs Sharded Mutex Map (64 ngăn khóa)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="7 trang phụ nền tảng">
+    <a href="hchan-sudog-mutex.html">1. hchan &amp; Mutex 1ms</a>
+    <a href="race-detector-tsan.html">2. Race Detector (-race)</a>
+    <a href="rwmutex-cacheline-atomic.html">3. Cache Line &amp; Atomic</a>
+    <a href="select-nil-channel-table.html">4. Select &amp; 9 ô Channel</a>
+    <a href="errgroup-waitgroup-traps.html">5. Errgroup &amp; Bug AI</a>
+    <a href="syncmap-sharded-cache.html" aria-current="page">6. sync.Map &amp; Sharding</a>
+    <a href="map-crash-60s.html">7. Vụ nổ Map 60s</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-syncmap">
+    <p class="eyebrow">Trang phụ nền tảng 6 / 7 · Tại sao sync.Map không phải là "map thần thánh thay thế mọi thứ"?</p>
+    <h1><code>sync.Map</code> nhanh như gió khi <span class="num">chìa khóa đứng yên</span>, nhưng tụt dốc thảm hại khi <span class="num">thêm key mới liên tục</span>!</h1>
+    <p class="lead">Hiểu cấu trúc <b>Tủ Kính (<code>read</code>) + Kho Nháp (<code>dirty</code>)</b> bên dưới đây giúp bạn giải quyết gọn gàng hai câu <b>Trade-off T2</b> và <b>T3</b>.</p>
+  </header>
+
+  <div class="story-banner">
+    <span class="chip warn">1. Mở bụng sync.Map: Tủ kính Read (không khóa) và Kho nháp Dirty (có khóa)</span>
+    <p>Bên trong một <code>sync.Map</code> thực chất chứa <b>HAI chiếc map riêng biệt</b>:<br>
+    • <b>Ngăn 1 — Tủ kính <code>read</code> (<code>atomic.Pointer[readOnly]</code>):</b> Ai đi ngang cũng đọc hoặc cập nhật giá trị của <i>chìa khóa đã có sẵn</i> bằng con trỏ nguyên tử <b>không cần giữ bất kỳ ổ khóa Mutex nào</b> (0 cache-line bouncing!).<br>
+    • <b>Ngăn 2 — Kho nháp <code>dirty</code> (được bọc <code>Mutex</code>):</b> Mỗi khi bạn <b>thêm một key mới tinh</b> chưa có trong tủ kính <code>read</code>, Go buộc phải bấm khóa <code>mu.Lock()</code> để nhét key mới vào kho <code>dirty</code> (và đánh dấu <code>amended = true</code>).<br>
+    • <b>Cú phạt O(N) khi ghi key mới liên tục:</b> Sau đó, mỗi lần ai tìm key không thấy trong tủ kính <code>read</code>, nó phải mò xuống kho <code>dirty</code> (tốn khóa Mutex!) và cộng biến đếm <code>misses++</code>. Khi <code>misses &gt;= len(dirty)</code>, nó <b>nâng cấp nguyên kho <code>dirty</code> lên thành tủ kính <code>read</code> mới</b>; rồi ngay ở lần thêm key mới kế tiếp, nó phải <b>chép lại toàn bộ O(N) phần tử còn sống từ <code>read</code> sang một map <code>dirty</code> mới toanh</b>! Cộng thêm chi phí đóng hộp <code>any</code> (interface boxing cấp phát Heap và ép kiểu), <code>sync.Map</code> chậm hơn hẳn <code>Mutex + map[K]V</code> ở tải thêm/xóa key liên tục!</p>
+  </div>
+
+  <figure class="ve-steps" id="fig-syncmap-sub">
+    <div class="frame">
+      <svg class="ve-svg" viewBox="0 0 920 270" role="img" aria-label="Đối chiếu luồng đọc nhanh trên ngăn read của sync.Map với luồng thêm key mới gây khóa dirty và chép lại map O(N)">
+        <rect class="ve-bnd" x="20" y="16" width="425" height="238" rx="6"/>
+        <text class="ve-bnd-t" x="36" y="40">NGĂN 1 · READ MAP (ATOMIC — 0 LOCK)</text>
+
+        <rect class="ve-bnd" x="475" y="16" width="425" height="238" rx="6"/>
+        <text class="ve-bnd-t" x="491" y="40">NGĂN 2 · DIRTY MAP (MUTEX + MISSES)</text>
+
+        <path class="ve-e" data-s="2" d="M445 120H475"/>
+        <path class="ve-e is-hot" data-s="3" d="M475 190H445"/>
+
+        <g class="ve-n is-key" data-s="0 1 2 3">
+          <rect class="sh" x="45" y="64" width="375" height="84" rx="6"/>
+          <text x="232" y="96">Key đã tồn tại sẵn (Hit 99%)</text>
+          <text class="sub" x="232" y="124">✓ Đọc/Sửa atomic thẳng ở L1 Cache!</text>
+        </g>
+
+        <g class="ve-n" data-s="0 3">
+          <rect class="sh" x="45" y="164" width="375" height="72" rx="6"/>
+          <text x="232" y="194">Lần thêm key mới kế tiếp</text>
+          <text class="sub" x="232" y="218">✕ Phải chép O(N) từ read → dirty mới!</text>
+        </g>
+
+        <g class="ve-n" data-s="0 2 3">
+          <rect class="sh" x="500" y="64" width="375" height="84" rx="6"/>
+          <text x="687" y="96">Thêm Key mới / Đọc trượt (Miss)</text>
+          <text class="sub" x="687" y="124">✕ Phải giữ mu.Lock() + Tăng misses++</text>
+        </g>
+
+        <g class="ve-n" data-s="0 3">
+          <rect class="sh" x="500" y="164" width="375" height="72" rx="6"/>
+          <text x="687" y="194">Khi misses == len(dirty)</text>
+          <text class="sub" x="687" y="218">Đẩy dirty lên làm read, xóa dirty = nil</text>
+        </g>
+      </svg>
+    </div>
+    <div class="ve-player">
+      <ol class="ve-cap">
+        <li data-n="1/3">Trường hợp sync.Map vô địch: Bộ key được nạp gần như cố định (ví dụ bảng cấu hình route, danh sách plugin, hoặc mỗi core ghi vào một nhóm key tách biệt) — 99.9% truy cập nằm gọn ở ngăn Read không hề chạm Mutex!</li>
+        <li data-n="2/3">Khi có key mới liên tục (ví dụ cache phiên đăng nhập hoặc rate-limiter theo IP ngẫu nhiên): Cờ amended bật lên, mọi lần tìm trượt đều phải xếp hàng qua ổ khóa mu.Lock() của ngăn Dirty và tăng biến misses.</li>
+        <li data-n="3/3">Cái giá đắt đỏ: Cứ sau mỗi đợt nâng cấp dirty → read, lần chèn key mới tiếp theo lại phải quét và copy toàn bộ O(N) phần tử sang một map dirty mới, khiến độ trễ p99 giật cục dữ dội!</li>
+      </ol>
+      <button data-go="-1" aria-label="Bước trước">←</button>
+      <button data-play>Play</button>
+      <input type="range" min="0" value="0" aria-label="Bước sync.Map">
+      <button data-go="1" aria-label="Bước tiếp">→</button>
+    </div>
+    <figcaption><span class="fig-n"></span>Chính tài liệu chuẩn của Go cũng ghi rõ: chỉ dùng <code>sync.Map</code> cho 2 mẫu tải chuyên biệt trên; với đa số bài toán, map có kiểu tĩnh kèm khóa rõ ràng nhanh và an toàn hơn!</figcaption>
+  </figure>
+
+  <div class="story-banner" id="sec-sharded">
+    <span class="chip ok">2. Giải pháp cân bằng vàng cho Cache vừa Đọc nhiều vừa Ghi nhiều: Sharded Map (64 ngăn)</span>
+    <p>Làm sao vừa có <b>kiểu dữ liệu tĩnh an toàn <code>map[string]Session</code></b> (không tốn cấp phát <code>any</code>), vừa không bị 64 nhân CPU xếp hàng tranh 1 ổ khóa, lại không bị copy O(N) khi ghi nhiều?<br>
+    • <b>Chia để trị thành 64 ngăn nhỏ (Shards):</b> Khai báo mảng <code>shards [64]Shard</code>, mỗi <code>Shard</code> có một <code>sync.RWMutex</code> và một <code>map[string]Session</code> nhỏ riêng (kèm đệm byte <code>_ [40]byte</code> nếu cần để mỗi khóa nằm trên một dòng Cache Line 64 byte tách biệt!).<br>
+    • Khi truy cập <code>key</code>, băm nhanh <code>idx := fnv32(key) &amp; 63</code> để nhảy thẳng vào đúng 1 trong 64 ngăn. Xác suất hai nhân CPU va nhau giảm ngay <b>64 lần</b>, thao tác ghi mới chỉ tốn đúng <code>O(1)</code> trên ngăn nhỏ đó!</p>
+  </div>
+</main>
+<script src="../assets/glossary.js"></script>
+</body>
+</html>

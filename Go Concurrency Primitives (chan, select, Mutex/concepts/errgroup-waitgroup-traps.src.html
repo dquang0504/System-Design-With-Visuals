@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 5 · Bẫy errgroup.WithContext sau Wait() và 3 Bug Concurrency kinh điển của AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="7 trang phụ nền tảng">
+    <a href="hchan-sudog-mutex.html">1. hchan &amp; Mutex 1ms</a>
+    <a href="race-detector-tsan.html">2. Race Detector (-race)</a>
+    <a href="rwmutex-cacheline-atomic.html">3. Cache Line &amp; Atomic</a>
+    <a href="select-nil-channel-table.html">4. Select &amp; 9 ô Channel</a>
+    <a href="errgroup-waitgroup-traps.html" aria-current="page">5. Errgroup &amp; Bug AI</a>
+    <a href="syncmap-sharded-cache.html">6. sync.Map &amp; Sharding</a>
+    <a href="map-crash-60s.html">7. Vụ nổ Map 60s</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-errgroup">
+    <p class="eyebrow">Trang phụ nền tảng 5 / 7 · Những chiếc bẫy làm sập Production dù code nhìn "rất sạch"</p>
+    <h1><code>g.Wait()</code> luôn <span class="num">xé bỏ tờ giấy gCtx</span> ngay trước khi trả về — dù cả 8 nhánh đều thành công 100%!</h1>
+    <p class="lead">Trang này mổ xẻ tận gốc câu hỏi <b>Q4</b> (vì sao gọi DB sau <code>errgroup.Wait()</code> luôn chết) và <b>Q7</b> (3 lỗi đồng thời mà AI Coding Agent viết ra hàng ngày).</p>
+  </header>
+
+  <div class="story-banner">
+    <span class="chip risk">1. Bí mật bên trong hàm errgroup.Wait(): Tại sao thành công mỹ mãn mà gCtx vẫn bị hủy?</span>
+    <p>Khi bạn gọi <code>g, gCtx := errgroup.WithContext(parentCtx)</code>, thư viện tạo ra một context con <code>gCtx</code> kèm hàm hủy nội bộ <code>g.cancel</code>.<br>
+    • Nhiều lập trình viên (và cả AI!) đinh ninh rằng: <i>"Chỉ khi có 1 nhánh bị lỗi thì <code>gCtx</code> mới bị hủy; nếu cả 8 nhánh thành công hết thì <code>gCtx</code> vẫn sống khỏe!"</i> — <b>SAI HOÀN TOÀN!</b><br>
+    • Trong mã nguồn <code>golang.org/x/sync/errgroup</code>, dòng cuối cùng của hàm <code>Wait()</code> là: <b><code>if g.cancel != nil { g.cancel(g.err) }</code></b>! Tại sao tác giả Go bắt buộc phải hủy <code>gCtx</code> ngay khi <code>Wait()</code> xong? Để <b>không rò rỉ bộ nhớ</b> (nếu không gọi <code>cancel()</code>, con trỏ <code>gCtx</code> sẽ mắc kẹt mãi trong map <code>children</code> của <code>parentCtx</code> cho tới hết đời request cha!).<br>
+    • <b>Hệ quả &amp; Cách sửa chuẩn:</b> Nếu bạn lỡ viết <code>ctx, g := ...</code> (ghi đè mất tên biến <code>ctx</code> cha!) rồi sau <code>g.Wait()</code> lại cầm biến đó gọi <code>db.ExecContext(ctx, ...)</code>, mọi lệnh SQL sẽ thất bại 100% với lỗi <code>context canceled</code>! Luôn đặt tên riêng là <b><code>gCtx</code></b> (chỉ truyền vào bên trong <code>g.Go</code>), và dùng <b><code>parentCtx</code> gốc</b> cho mọi bước sau <code>g.Wait()</code>!</p>
+  </div>
+
+  <figure class="ve-steps" id="fig-eg-sub">
+    <div class="frame">
+      <svg class="ve-svg" viewBox="0 0 960 265" role="img" aria-label="Ba bước cho thấy g.Wait tự động gọi cancel làm hỏng lời gọi DB phía sau nếu dùng nhầm gCtx thay vì parentCtx">
+        <path class="ve-e" data-s="1" d="M295 130H355"/>
+        <path class="ve-e is-hot" data-s="2" d="M615 130H655"/>
+
+        <g class="ve-n" data-s="0 1 2 3">
+          <rect class="sh" x="25" y="72" width="270" height="116" rx="6"/>
+          <text x="160" y="108">1. Fan-out 8 RPC (SetLimit 8)</text>
+          <text class="sub" x="160" y="136">g, gCtx := WithContext(ctx)</text>
+          <text class="sub" x="160" y="162">Cả 8 nhánh trả nil (0 lỗi!)</text>
+        </g>
+
+        <g class="ve-n is-key" data-s="0 2 3">
+          <rect class="sh" x="355" y="72" width="260" height="116" rx="6"/>
+          <text x="485" y="108">2. Bên trong g.Wait()</text>
+          <text class="sub" x="485" y="136">wg.Wait() xong → Gọi ngay:</text>
+          <text class="sub" x="485" y="162">g.cancel() → Đóng gCtx.Done!</text>
+        </g>
+
+        <g class="ve-n ve-at" data-s="2">
+          <rect class="sh" x="655" y="72" width="285" height="116" rx="6"/>
+          <text x="797" y="108">3A. Dùng nhầm gCtx</text>
+          <text class="sub" x="797" y="136">db.ExecContext(gCtx, sql)</text>
+          <text class="sub" x="797" y="162">✕ Lỗi: context canceled</text>
+        </g>
+
+        <g class="ve-n is-key ve-at" data-s="0 3">
+          <rect class="sh" x="655" y="72" width="285" height="116" rx="6"/>
+          <text x="797" y="108">3B. Dùng đúng ctx cha gốc</text>
+          <text class="sub" x="797" y="136">db.ExecContext(ctx, sql)</text>
+          <text class="sub" x="797" y="162">✓ Lưu DB thành công!</text>
+        </g>
+      </svg>
+    </div>
+    <div class="ve-player">
+      <ol class="ve-cap">
+        <li data-n="1/3">Bước 1: Hàm xử lý tạo nhóm errgroup giới hạn 8 goroutine chạy song song (SetLimit(8)) và truyền gCtx vào từng cuộc gọi RPC con.</li>
+        <li data-n="2/3">Bước 2 — Cú bẫy ngầm: Ngay khi cả 8 goroutine hoàn thành không một vết xước, hàm g.Wait() chủ động gọi g.cancel() để dọn dẹp tài nguyên context con, khiến gCtx chết ngay lập tức!</li>
+        <li data-n="3/3">Bước 3 — Quy tắc sống còn: Không bao giờ đặt trùng tên biến 'ctx' đè lên context cha! Chỉ dùng gCtx bên trong g.Go, và dùng ctx cha ban đầu cho mọi lệnh DB sau g.Wait().</li>
+      </ol>
+      <button data-go="-1" aria-label="Bước trước">←</button>
+      <button data-play>Play</button>
+      <input type="range" min="0" value="0" aria-label="Bước errgroup">
+      <button data-go="1" aria-label="Bước tiếp">→</button>
+    </div>
+    <figcaption><span class="fig-n"></span>Mẹo nhớ 3 giây: <code>gCtx</code> là <b>vé vào cổng tạm thời của riêng nhóm thợ</b> — nhóm tan ca (<code>Wait()</code> xong) là vé tự hủy!</figcaption>
+  </figure>
+
+  <div class="story-banner" id="sec-copylock">
+    <span class="chip warn">2. Bug AI số 1: Value-Receiver Mutex — Tự tay photo ổ khóa ra 100 bản cầm chơi!</span>
+    <p>Khi AI viết hàm đọc dữ liệu như <code>func (c Cache) Get(k string) string { c.mu.Lock(); defer c.mu.Unlock(); return c.m[k] }</code> (chú ý <code>(c Cache)</code> <b>thiếu dấu sao con trỏ <code>*Cache</code></b>!):<br>
+    • Trong Go, truyền theo giá trị nghĩa là mỗi lần gọi <code>c.Get()</code>, CPU <b>chép toàn bộ các byte của struct <code>Cache</code> (bao gồm cả các byte trạng thái của <code>sync.Mutex</code>!)</b> ra một vùng nhớ tạm hoàn toàn mới.<br>
+    • Thế là 2 goroutine tưởng mình đang xếp hàng trước cùng 1 ổ khóa kho hàng, hóa ra mỗi anh tự cầm một... tờ giấy photocopy hình ổ khóa rồi tự bấm khóa riêng trên tay mình, sau đó cùng thò tay vào đúng 1 con trỏ <code>map</code> bên dưới → <b>Nổ sập tiến trình!</b> (Bắt ngay trên CI bằng lệnh <code>go vet</code> — trình kiểm tra <code>copylocks</code>).</p>
+  </div>
+
+  <div class="story-banner" id="sec-wg">
+    <span class="chip info">3. Bug AI số 2 &amp; số 3: Đặt wg.Add(1) nhầm chỗ và Nhiều người cùng đóng 1 Channel</span>
+    <p>• <b>Đặt <code>wg.Add(1)</code> bên trong <code>go func()</code>:</b> Vòng lặp <code>for</code> ở goroutine cha chạy nhanh như chớp tới thẳng dòng <code>wg.Wait()</code> trước cả khi các goroutine con kịp được bộ lập lịch GMP đánh thức để chạy dòng <code>wg.Add(1)</code>! <code>wg.Wait()</code> thấy bộ đếm vẫn bằng <code>0</code> nên tưởng đã xong hết và thoát hàm trả về kết quả rỗng (hoặc nổ panic <code>WaitGroup is reused before previous Wait has returned</code>). <b>Luật sắt:</b> Luôn gọi <code>wg.Add(1)</code> ở goroutine cha <b>TRƯỚC</b> từ khóa <code>go</code>, và dòng đầu tiên trong goroutine con luôn là <code>defer wg.Done()</code>!<br>
+    • <b>Nhiều goroutine gửi cùng gọi <code>close(outCh)</code> khi gặp lỗi:</b> Người thứ nhất đóng xong, người thứ hai chạm vào <code>close(outCh)</code> sẽ làm nổ <code>panic: close of closed channel</code>, còn người thứ ba chưa biết vẫn gửi <code>outCh &lt;- v</code> sẽ làm nổ <code>panic: send on closed channel</code>! <b>Luật sắt:</b> Người gửi lẻ không bao giờ tự đóng channel chung — hãy để 1 goroutine điều phối riêng chờ <code>wg.Wait()</code> xong xuôi hết mọi người gửi rồi mới gọi <code>close(outCh)</code> đúng 1 lần duy nhất!</p>
+  </div>
+</main>
+<script src="../assets/glossary.js"></script>
+</body>
+</html>

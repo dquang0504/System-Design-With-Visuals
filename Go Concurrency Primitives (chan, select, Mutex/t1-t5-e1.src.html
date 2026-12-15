@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Phần 3 · Go Concurrency Trade-offs (T1–T5) &amp; Phòng Luyện Explain Back 60 Giây (E1)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .vkey-box {
+    background: var(--surface);
+    border: 1.5px solid var(--border-bright);
+    border-radius: var(--r-2);
+    padding: var(--s-4);
+    margin: var(--s-4) 0;
+  }
+  .vkey-box p { margin: var(--s-2) 0 0 0; max-width: 74ch; }
+  .interview-box {
+    background: var(--surface);
+    border: 1.5px solid var(--accent);
+    border-radius: var(--r-2);
+    padding: var(--s-4);
+    margin: var(--s-5) 0;
+  }
+  .interview-box h3 { margin-top: var(--s-2); }
+  .interview-box li, .interview-box p { max-width: 80ch; }
+  .live-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-4);
+    align-items: center;
+    padding: var(--s-3) var(--s-4);
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    margin-bottom: var(--s-3);
+  }
+  .live-controls label {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-1);
+    font: 500 var(--t-small) var(--font-mono);
+    color: var(--text-dim);
+    min-width: 180px;
+    flex: 1;
+  }
+  .live-controls label span.val-readout {
+    color: var(--text);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .live-controls input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .svg-title { fill: var(--text); font: 600 15px var(--font-body); }
+  .svg-sub { fill: var(--text-dim); font: 500 14px var(--font-mono); }
+  .svg-mono { fill: var(--text); font: 600 14px var(--font-mono); font-variant-numeric: tabular-nums; }
+  .bar-bg { fill: var(--surface); stroke: var(--border-bright); stroke-width: 1; }
+  .bar-ok { fill: var(--ok); }
+  .bar-warn { fill: var(--warn); }
+  .bar-risk { fill: var(--risk); }
+  details {
+    margin: var(--s-3) 0;
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    padding: var(--s-2) var(--s-4);
+  }
+  details summary { cursor: pointer; font-weight: 600; }
+  details pre { overflow-x: auto; }
+  .trade-table-wrap { overflow-x: auto; margin: 16px 0 28px 0; }
+  .trade-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+  }
+  .trade-table th, .trade-table td {
+    border: 1px solid var(--border-bright);
+    padding: 10px 12px;
+    text-align: left;
+    vertical-align: top;
+  }
+  .trade-table th { background: var(--bg); font-family: var(--font-mono); font-size: 13px; }
+  .e1-studio {
+    background: var(--surface);
+    border: 1.5px solid var(--accent);
+    border-radius: var(--r-2);
+    padding: var(--s-4);
+    margin: var(--s-4) 0;
+  }
+  .e1-studio textarea {
+    width: 100%;
+    min-height: 115px;
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: var(--r-1);
+    border: 1px solid var(--border-bright);
+    background: var(--bg);
+    color: var(--text);
+    font: 400 14px/1.55 var(--font-body);
+  }
+  .e1-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    margin-top: 10px;
+  }
+  .e1-toolbar button {
+    font: 600 13px var(--font-mono);
+    padding: 8px 14px;
+    border-radius: var(--r-1);
+    border: 1px solid var(--accent);
+    background: var(--accent-dim);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .e1-result {
+    margin-top: 12px;
+    padding: 10px 12px;
+    border-radius: var(--r-1);
+    background: var(--bg);
+    border: 1px solid var(--border-bright);
+    font-size: 14px;
+  }
+  @media print { .live-controls, .e1-toolbar { display: none; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <nav class="concept-nav-pills" aria-label="Các phần của bộ học liệu">
+    <a href="index.html">Phần 1 · Nền tảng + Q1–Q3</a>
+    <a href="q4-q7.html">Phần 2 · Q4–Q7</a>
+    <a href="t1-t5-e1.html" aria-current="page">Phần 3 · Trade-off T1–T5 &amp; Explain 60s</a>
+  </nav>
+</div>
+<nav class="ve-toc" data-layout="side" aria-label="Mục lục Phần 3">
+  <div>
+    <a href="#matrix">Bảng Quyết Định Nhanh</a>
+    <a href="#t1">T1 · Channel vs Mutex</a>
+    <a href="#t2">T2 · RWMutex vs Atomic vs Shard</a>
+    <a href="#t3">T3 · sync.Map vs Typed Map</a>
+    <a href="#t4">T4 · Fail-fast vs Partial Batch</a>
+    <a href="#t5">T5 · Canary -race 1% trên Prod</a>
+    <a href="#e1">E1 · Phòng Tập Nói 60s</a>
+  </div>
+  <span class="pos"></span>
+</nav>
+<main>
+  <header id="matrix">
+    <p class="eyebrow">Phần 3 / 3 · 5 Cân Não Kiến Trúc (T1–T5) &amp; Phòng Luyện Explain Back 60 Giây (E1)</p>
+    <h1>Khi nào châm ngôn <i>"Share memory by communicating"</i> phản tác dụng, và dám bật <code>-race</code> trên <span class="num">1%</span> Production cần cài chốt an toàn gì?</h1>
+    <p class="lead">Tổng hợp phán quyết kỹ thuật chuẩn Senior/Staff cho 5 câu hỏi Trade-off kinh điển, khép lại bằng máy bấm giờ &amp; soi từ cấm trực tiếp cho thử thách giải thích <b>vụ nổ Map 60 giây (E1)</b>!</p>
+  </header>
+
+  <div class="trade-table-wrap">
+    <table class="trade-table" aria-label="Bảng tóm tắt quyết định nhanh cho 5 câu hỏi Trade-off T1 đến T5">
+      <thead>
+        <tr>
+          <th>Câu hỏi</th>
+          <th>Chọn Phương Án A khi...</th>
+          <th>Chọn Phương Án B / C khi...</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th><b>T1</b> · Channel vs <code>Mutex</code></th>
+          <td><b>Channel:</b> Chuyển giao quyền sở hữu dữ liệu, nối ống pipeline, hoặc cần <code>select</code> ghép với <code>ctx.Done()</code> / timeout.</td>
+          <td><b><code>sync.Mutex</code>:</b> Bảo vệ biến đếm, map/cache nội bộ của 1 struct (nhanh gấp 3–5×, đọc code thẳng 3 dòng, không sợ rò rỉ actor goroutine!).</td>
+        </tr>
+        <tr>
+          <th><b>T2</b> · Kiến trúc Cache đồng thời</th>
+          <td><b><code>atomic.Pointer[T]</code> CoW:</b> Đọc &gt; 99.9%, ghi rất thưa (config, WAF rules, routing table) trên máy nhiều nhân.</td>
+          <td><b>64-Shard <code>RWMutex</code> Map:</b> Tải hỗn hợp vừa đọc nhiều vừa ghi/xóa thường xuyên trên map hàng triệu key (tránh copy O(N) của CoW!).</td>
+        </tr>
+        <tr>
+          <th><b>T3</b> · <code>sync.Map</code> vs <code>Mutex+map[K]V</code></th>
+          <td><b><code>sync.Map</code>:</b> Chỉ khi tập key gần như cố định (ghi 1 lần đọc mãi) hoặc các nhân ghi vào các dải key rời nhau trên &ge; 16 cores.</td>
+          <td><b>Typed <code>Mutex/Sharded map[K]V</code>:</b> Mọi trường hợp thêm key mới liên tục — an toàn kiểu lúc compile, không boxing <code>any</code>, không bị phạt copy <code>dirty</code> O(N).</td>
+        </tr>
+        <tr>
+          <th><b>T4</b> · <code>errgroup</code> vs Bounded <code>WaitGroup</code></th>
+          <td><b><code>errgroup.WithContext</code>:</b> Giao dịch tất-cả-hoặc-không-gì (1 chặng cốt lõi chết thì hủy ngay các chặng còn lại để cứu DB).</td>
+          <td><b>Bounded <code>WaitGroup</code> / <code>errgroup.Group</code> (không <code>WithContext</code>):</b> Truy vấn lô đa khách hàng (Multi-tenant batch) — lỗi của Tenant #7 cấm làm hỏng 49 Tenant kia!</td>
+        </tr>
+        <tr>
+          <th><b>T5</b> · <code>-race</code> trên 1% Canary vs CI-only</th>
+          <td><b>CI-only:</b> Service ngặt nghèo độ trễ dưới 1ms hoặc tốn quá nhiều RAM không thể cấp Pod gấp 8× bộ nhớ.</td>
+          <td><b>CI + 1% Prod Canary (<code>halt_on_error=0</code>):</b> Bắt sống các lịch trình đụng độ thực tế ngoài đời mà test giả lập trên CI không bao giờ tái hiện nổi!</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <section id="t1">
+    <div class="sec-head">
+      <p class="ve-label caps">Trade-off T1</p>
+      <h2>Channels vs <code>sync.Mutex</code>: Khi nào châm ngôn <i>"Share memory by communicating"</i> làm hại cả độ trễ lẫn độ dễ đọc so với một chiếc <code>Mutex</code> bình thường?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip warn">Đừng ép một cuốn sổ tra cứu thành... một ông thủ kho ngồi sau khe cửa!</span>
+      <p>Nhiều lập trình viên Go mới học câu châm ngôn nổi tiếng nên xóa sạch mọi <code>sync.Mutex</code>, thay bằng một <b>"Actor Goroutine"</b> giữ map riêng tư rồi bắt mọi hàm <code>Get(key)</code> phải tạo một channel hồi âm <code>replyCh := make(chan Val, 1)</code> gửi yêu cầu qua channel!<br>
+      • <b>Tác hại 1 — Chậm gấp 4–8 lần và xả rác GC:</b> Như đã mổ xẻ ở Q1, bản thân <a class="ve-term" href="concepts/hchan-sudog-mutex.html#sec-hchan" data-term="hchan">hchan</a> bên trong <b>cũng phải bấm <code>hchan.lock</code></b> (2 lần: gửi yêu cầu + nhận trả lời!), cộng thêm cấp phát Heap cho <code>replyCh</code> và đánh thức bộ lập lịch GMP đổi ngữ cảnh giữa 2 goroutine (~150–300 ns), trong khi <code>mu.Lock(); v := m[k]; mu.Unlock()</code> chạy ngay trên cùng 1 luồng trong ~15–25 ns với <b>0 byte cấp phát Heap</b>!<br>
+      • <b>Tác hại 2 — Rối code và dễ rò rỉ Goroutine:</b> 4 dòng đọc map đơn giản biến thành 35 dòng struct message + vòng lặp actor + nguy cơ treo vĩnh viễn nếu actor chết hoặc người gọi timeout trước khi đọc <code>replyCh</code>.<br>
+      • <b>Ranh giới chuẩn của Go Team:</b> Dùng <b>Channel</b> khi luồng công việc mang tính <i>chuyển giao dữ liệu qua các trạm, điều phối tín hiệu dừng, hoặc cần chờ nhiều nguồn trong <code>select</code></i>; dùng <b><code>sync.Mutex</code></b> khi chỉ cần <i>bảo vệ trạng thái nội bộ (state, cache, bộ đếm) của một struct</i>!</p>
+    </div>
+  </section>
+
+  <section id="t2">
+    <div class="sec-head">
+      <p class="ve-label caps">Trade-off T2</p>
+      <h2><code>sync.RWMutex</code> vs <code>atomic.Pointer[T]</code> Copy-on-Write vs Sharded <code>Mutex</code>es cho bộ nhớ đệm (Cache) dưới các tỷ lệ Đọc/Ghi khác nhau?</h2>
+    </div>
+
+    <div class="vkey-box">
+      <span class="chip ok">★ Ba vũ khí — Mỗi thứ có một "Gót chân Achilles" riêng</span>
+      <p>1. <a class="ve-term" href="concepts/rwmutex-cacheline-atomic.html#sec-rw" data-term="rwmutex">sync.RWMutex</a>: Gọn nhất nhưng <b>vỡ trận khi số nhân cao (&ge; 32 cores)</b> vì <code>RLock</code> tranh giành dòng cache <code>readerCount</code>.<br>
+      2. <a class="ve-term" href="concepts/rwmutex-cacheline-atomic.html#sec-atomicptr" data-term="atomic-pointer">atomic.Pointer[T]</a> (Copy-on-Write): Đọc nhanh vô địch ở mọi số nhân, nhưng <b>vỡ trận khi Ghi thường xuyên hoặc Map quá to</b> (vì mỗi lần sửa 1 key phải chép lại toàn bộ <code>O(N)</code> map làm bùng nổ RAM &amp; GC!).<br>
+      3. <a class="ve-term" href="concepts/syncmap-sharded-cache.html#sec-sharded" data-term="sharded-map">Sharded RWMutex Map</a> (64–256 ngăn): Ghi chỉ tốn <code>O(1)</code> trên đúng 1 ngăn nhỏ và chia nhỏ va chạm cache line đi 64–256 lần — <b>vô địch ở tải Cache lớn có Ghi/Xóa liên tục</b> (đổi lại không chụp được snapshot nguyên tử toàn bảng trong 1 lệnh).</p>
+    </div>
+
+    <h3>Bàn Cân Đo Tương Tác · Kéo thử Tỷ lệ Ghi (%) và Kích thước Cache để xem kiến trúc nào chiến thắng</h3>
+    <figure id="fig-t2-cache">
+      <div id="t2-cache-mount"></div>
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 920 245" role="img" aria-label="Biểu đồ so sánh điểm hiệu năng tương đối của RWMutex đơn, atomic.Pointer Copy-on-Write và 64-Shard Map theo tỷ lệ ghi và số phần tử">
+          <text class="svg-title" x="20" y="32">1. Một sync.RWMutex duy nhất (64 nhân)</text>
+          <text id="t2-l1" class="svg-mono" x="900" y="32" text-anchor="end"></text>
+          <rect class="bar-bg" x="20" y="44" width="880" height="24" rx="4"/>
+          <rect id="t2-b1" class="bar-warn" x="20" y="44" width="240" height="24" rx="4"/>
+
+          <text class="svg-title" x="20" y="98">2. atomic.Pointer[Map] (Copy-on-Write O(N) khi ghi)</text>
+          <text id="t2-l2" class="svg-mono" x="900" y="98" text-anchor="end"></text>
+          <rect class="bar-bg" x="20" y="110" width="880" height="24" rx="4"/>
+          <rect id="t2-b2" class="bar-ok" x="20" y="110" width="820" height="24" rx="4"/>
+
+          <text class="svg-title" x="20" y="164">3. 64-Shard Typed RWMutex Map (Ghi O(1) theo ngăn)</text>
+          <text id="t2-l3" class="svg-mono" x="900" y="164" text-anchor="end"></text>
+          <rect class="bar-bg" x="20" y="176" width="880" height="24" rx="4"/>
+          <rect id="t2-b3" class="bar-ok" x="20" y="176" width="700" height="24" rx="4"/>
+
+          <text id="t2-verdict" class="svg-sub" x="20" y="228"></text>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Mô hình minh họa (illustrative): Thử kéo <b>Tỷ lệ Ghi lên 5–20%</b> với <b>Cache 200k phần tử</b> — bạn sẽ thấy thanh số 2 (<code>atomic.Pointer</code> CoW) sụp đổ ngay vì áp lực chép toàn bộ 200.000 phần tử mỗi lần ghi, nhường ngôi vương cho <b>64-Shard Map</b>!</figcaption>
+    </figure>
+  </section>
+
+  <section id="t3">
+    <div class="sec-head">
+      <p class="ve-label caps">Trade-off T3</p>
+      <h2>stdlib <code>sync.Map</code> vs Typed <code>Mutex + map[K]V</code>: Chính xác tải công việc nào giúp <code>sync.Map</code> thắng, và tại sao nó lại chậm hơn hẳn ở các map ghi nhiều?</h2>
+    </div>
+
+    <div class="interview-box">
+      <span class="chip info">Giải phẫu lý do thắng &amp; thua của stdlib sync.Map</span>
+      <h3>Chỉ có ĐÚNG 2 kịch bản <code>sync.Map</code> thắng (theo chính comment trong mã nguồn Go stdlib)</h3>
+      <ul>
+        <li><b>Kịch bản thắng 1 — Ghi một lần, đọc hàng triệu lần (Stable Keys):</b> Ví dụ cache metadata của các bảng SQL hoặc bộ đăng ký codec/type reflection lúc khởi động xong gần như không thêm key mới. Mọi lượt <code>Load()</code> đi thẳng vào con trỏ nguyên tử <code>read</code> của <a class="ve-term" href="concepts/syncmap-sharded-cache.html#sec-syncmap" data-term="sync-map">sync.Map</a> với <b>0 khóa Mutex và 0 cache-line bouncing</b> trên 64 nhân!</li>
+        <li><b>Kịch bản thắng 2 — Cập nhật trên các tập key rời rạc (Disjoint Key Sets):</b> Khi các key đã nằm sẵn trong ngăn <code>read</code>, việc ghi đè giá trị mới lên key cũ chỉ thực hiện lệnh <code>atomic.CompareAndSwap</code> trực tiếp trên con trỏ <code>entry</code> của key đó mà không đụng tới khóa chung!</li>
+        <li><b>4 lý do khiến <code>sync.Map</code> THUA ĐẬM ở tải thêm/xóa key mới liên tục (Write-heavy / High-churn):</b>
+          (1) Mọi lần chèn key mới hoặc đọc trượt đều phải tranh giành <b>một ổ khóa <code>mu.Lock()</code> duy nhất</b> bảo vệ ngăn <code>dirty</code>;
+          (2) Khi số lần đọc trượt <code>misses</code> chạm <code>len(dirty)</code>, nó nâng <code>dirty</code> lên làm <code>read</code>, rồi ngay lần thêm key mới kế tiếp phải <b>quét và chép lại <code>O(N)</code> toàn bộ map từ <code>read</code> sang một map <code>dirty</code> mới</b>;
+          (3) Giao diện <code>map[any]any</code> bắt buộc <b>đóng hộp interface (boxing cấp phát Heap)</b> và ép kiểu <code>v.(MyType)</code> dễ panic lúc chạy;
+          (4) Hàm <code>Range()</code> không cho biết kích thước <code>len()</code> tức thì và có thể phải giữ khóa nếu <code>dirty</code> đang lệch <code>read</code>.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="t4">
+    <div class="sec-head">
+      <p class="ve-label caps">Trade-off T4</p>
+      <h2><code>errgroup.WithContext</code> (Fail-fast hủy toàn bộ) vs Bounded <code>WaitGroup</code> thu thập kết quả một phần (Partial Results) trong truy vấn lô đa khách hàng (Multi-tenant Batch Queries)?</h2>
+    </div>
+
+    <figure class="ve-steps" id="fig-t4-batch">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 255" role="img" aria-label="So sánh errgroup.WithContext hủy oan 49 khách hàng khỏe mạnh khi 1 khách hàng lỗi với Bounded Group thu kết quả một phần">
+          <rect class="ve-bnd" x="20" y="16" width="435" height="222" rx="6"/>
+          <text class="ve-bnd-t" x="36" y="40">ERRGROUP.WITHCONTEXT · FAIL-FAST</text>
+
+          <rect class="ve-bnd" x="485" y="16" width="435" height="222" rx="6"/>
+          <text class="ve-bnd-t" x="501" y="40">BOUNDED GROUP · THU KẾT QUẢ MỘT PHẦN</text>
+
+          <g class="ve-n" data-s="0 1 2">
+            <rect class="sh" x="42" y="60" width="390" height="72" rx="6"/>
+            <text x="237" y="90">Đúng chỗ: 1 đơn hàng của 1 người mua</text>
+            <text class="sub" x="237" y="116">Trừ Kho lỗi → Hủy luôn nhánh Tính Phí Ship!</text>
+          </g>
+          <g class="ve-n" data-s="0 2">
+            <rect class="sh" x="42" y="146" width="390" height="74" rx="6"/>
+            <text x="237" y="176">✕ Sai chỗ: Xuất báo cáo lô 50 Tenant</text>
+            <text class="sub" x="237" y="202">Tenant #7 DB lag → Giết oan cả 49 Tenant kia!</text>
+          </g>
+
+          <g class="ve-n is-key" data-s="0 1 2">
+            <rect class="sh" x="508" y="60" width="390" height="72" rx="6"/>
+            <text x="703" y="90">var g errgroup.Group (KHÔNG WithContext!)</text>
+            <text class="sub" x="703" y="116">Vẫn dùng g.SetLimit(10) chống sập DB Pool</text>
+          </g>
+          <g class="ve-n is-key" data-s="0 2">
+            <rect class="sh" x="508" y="146" width="390" height="74" rx="6"/>
+            <text x="703" y="176">✓ Ghi thẳng vào slice out[i] (0 cần Mutex!)</text>
+            <text class="sub" x="703" y="202">Trả HTTP 200/207: 49 thành công + 1 lỗi lẻ</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/2">Khi nào Fail-Fast là cứu tinh: Khi cả N nhánh phục vụ chung một câu trả lời không thể tách rời (ví dụ kiểm tra quyền + lấy số dư để chuyển khoản). Một nhánh gãy là kết quả tổng vô nghĩa, hủy ngay N-1 nhánh kia bằng gCtx giúp tiết kiệm CPU và kết nối DB.</li>
+          <li data-n="2/2">Khi nào Fail-Fast là thảm họa (Blast-Radius Amplification): Trong API batch hoặc cronjob quét nhiều khách hàng độc lập, dùng chung gCtx khiến một khách hàng có dữ liệu lỗi làm sập dây chuyền toàn bộ khách hàng lành lặn ("Poison Pill"). Giải pháp: Dùng errgroup.Group thường (hoặc semaphore + WaitGroup), bọc mỗi khách bằng context.WithTimeout(parentCtx, 300ms) riêng, và ghi kết quả + lỗi riêng vào từng ô mảng được cấp phát sẵn out[i]!</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước T4">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Mẹo kỹ thuật sạch đẹp: Khi cấp phát trước <code>results := make([]TenantResult, len(tenants))</code> và goroutine thứ <code>i</code> chỉ ghi vào đúng ô <code>results[i]</code> của riêng nó, đó là các ô nhớ tách biệt nên <b>hoàn toàn không có Data Race và không cần <code>Mutex</code></b>!</figcaption>
+    </figure>
+  </section>
+
+  <section id="t5">
+    <div class="sec-head">
+      <p class="ve-label caps">Trade-off T5</p>
+      <h2>Chạy bản build <code>-race</code> trên 1% Production Canary Pods vs Chỉ chạy trên CI: Đánh đổi chi phí RAM/CPU lấy khả năng bắt sống lịch trình Race thực tế?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip risk">Kinh nghiệm thực chiến từ các đội hạ tầng quy mô lớn (Uber / Cloudflare)</span>
+      <p>• <b>Cái giá tài nguyên thật trên Canary Pod bật <code>-race</code>:</b> Tiêu thụ <b>RAM tăng 5–10×</b> (do 4 Shadow Words cho mỗi 8 byte + lịch sử stack cấp phát goroutine), <b>CPU tăng 2–10×</b>, và độ trễ đuôi p99 chậm hơn khoảng 2–5 lần.<br>
+      • <b>Giá trị không gì thay thế được:</b> Như đã thấy ở Q2, hàng loạt lỗi Data Race hiểm hóc chỉ lộ mặt khi gặp <i>tổ hợp lưu lượng thật</i> (khách hủy request đúng lúc goroutine nền đang refresh token và một webhook retry đồng thời đập vào cùng key). Một Pod Canary <code>-race</code> hứng <b>0.5% – 1%</b> lưu lượng thật thường tóm gọn trong 1 giờ những con bug mà bộ test CI chạy suốt 6 tháng không hề thấy!<br>
+      • <b>3 Chốt An Toàn Bắt Buộc khi triển khai 1% Canary <code>-race</code>:</b><br>
+      1. <b>Cài biến môi trường <code>GORACE="log_path=/var/log/gorace/report halt_on_error=0"</code>:</b> Mặc định có thể tắt tiến trình hoặc in lẫn vào stderr; đặt <code>halt_on_error=0</code> giúp Pod Canary <b>ghi đầy đủ biên bản 2 stack trace ra file log cho hệ thống cảnh báo thu thập mà KHÔNG làm sập Pod đang phục vụ khách</b>!<br>
+      2. <b>Tách Deployment riêng với <code>resources.limits.memory</code> gấp 8× Pod thường</b> để tránh bị Kubernetes OOMKill oan.<br>
+      3. <b>Không đưa vào các luồng Ultra-low-latency (HFT / Audio-Video thời gian thực)</b> nơi việc tăng độ trễ gấp 5 lần làm vi phạm SLA cứng của khách hàng.</p>
+    </div>
+  </section>
+
+  <section id="e1">
+    <div class="sec-head">
+      <p class="ve-label caps">Explain Back E1 · Thử thách Phỏng vấn 60 Giây</p>
+      <h2>Giải thích trong 60 giây tại sao 2 Goroutine cùng Đọc và Ghi vào một Go <code>map</code> mà không đồng bộ lại đánh sập toàn bộ tiến trình — CẤM dùng từ <code>"thread-safe / an toàn luồng"</code>, <code>"lock / khóa"</code>, hay <code>"queue / hàng đợi"</code>!</h2>
+    </div>
+
+    <figure id="fig-e1-map">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 950 235" role="img" aria-label="Sơ đồ cơ khí bên trong hmap gồm bit cờ hashWriting, quá trình tách dời mảng bucket và lệnh runtime.throw làm sập tiến trình">
+          <path class="ve-e is-hot" d="M275 118H335"/>
+          <path class="ve-e is-hot" d="M615 118H665"/>
+
+          <g class="ve-n">
+            <rect class="sh" x="20" y="62" width="255" height="112" rx="6"/>
+            <text x="147" y="98">Goroutine Ghi vào hmap</text>
+            <text class="sub" x="147" y="126">Bật bit cờ: hashWriting = 1</text>
+            <text class="sub" x="147" y="152">Dời oldbuckets → buckets mới</text>
+          </g>
+
+          <g class="ve-n is-key">
+            <rect class="sh" x="335" y="62" width="280" height="112" rx="6"/>
+            <text x="475" y="98">Goroutine Đọc chọc vào giữa</text>
+            <text class="sub" x="475" y="126">Con trỏ mảng băm đang sửa dở!</text>
+            <text class="sub" x="475" y="152">Kiểm tra thấy hashWriting == 1</text>
+          </g>
+
+          <g class="ve-n">
+            <rect class="sh" x="665" y="62" width="265" height="112" rx="6"/>
+            <text x="797" y="98">Cầu chì runtime.throw()</text>
+            <text class="sub" x="797" y="126">✕ Sập tiến trình ngay!</text>
+            <text class="sub" x="797" y="152">recover() không bắt được!</text>
+          </g>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Chiến thuật vượt ải không chạm 3 từ cấm: Mô tả thẳng vào <b>cấu trúc bảng băm <a class="ve-term" href="concepts/map-crash-60s.html#sec-crash" data-term="map-crash">hmap</a></b>, <b>quá trình nhân đôi &amp; sơ tán mảng bucket</b>, <b>bit cờ trạng thái <code>hashWriting</code></b>, và <b>triết lý Fail-Fast bằng <code>runtime.throw</code> chống hỏng bộ nhớ âm thầm</b>!</figcaption>
+    </figure>
+
+    <div class="interview-box">
+      <span class="chip ok">Đáp án mẫu chuẩn 60 giây (~140 từ — Đã kiểm định 0 từ cấm!)</span>
+      <h3>Đọc to trôi chảy trong đúng 45–55 giây</h3>
+      <p><i>"Bên dưới một biến <code>map</code> trong Go là con trỏ trỏ tới cấu trúc bảng băm <code>hmap</code> quản lý các mảng ngăn chứa gọi là bucket. Khi một goroutine ghi thêm hoặc cập nhật phần tử, nó sửa trực tiếp các ô nhớ key-value và khi bảng đầy vượt ngưỡng tải, nó cấp phát mảng bucket mới gấp đôi kích thước rồi di dời dần dữ liệu từ mảng cũ sang mảng mới, làm các con trỏ nội bộ liên tục thay đổi giữa chừng. Nếu đúng tích tắc đó một goroutine thứ hai nhảy vào đọc mà không có cơ chế phối hợp thứ tự thời gian, nó sẽ đọc trúng các con trỏ đang viết dở dang, dẫn tới trả nhầm dữ liệu hoặc nhảy vào vùng nhớ rác. Để ngăn thảm họa hỏng dữ liệu âm thầm này, runtime của Go bật một bit cờ trạng thái <code>hashWriting</code> trong header của map mỗi khi đang ghi; ngay khi thao tác đọc hoặc ghi song song nhìn thấy bit cờ này đang bật, runtime chủ động gọi <code>runtime.throw</code> phát lỗi chí mạng không thể bắt bằng <code>recover()</code> để hạ gục tiến trình ngay lập tức!"</i></p>
+    </div>
+
+    <div class="e1-studio">
+      <span class="chip warn">Phòng Luyện Phản Xạ 60 Giây Của Riêng Bạn</span>
+      <p>Bấm <b>Bắt đầu đếm ngược 60s</b> rồi tự gõ (hoặc đọc thành lời rồi dán vào đây) phần giải thích của riêng bạn. Máy chấm sẽ quét trực tiếp xem bạn có lỡ miệng dùng 3 nhóm từ cấm (<code>thread-safe / an toàn luồng</code>, <code>lock / khóa</code>, <code>queue / hàng đợi</code>) không và chấm điểm 4 bánh răng cơ khí!</p>
+      <textarea id="e1-input" placeholder="Gõ thử câu trả lời 60 giây của bạn bằng tiếng Việt hoặc tiếng Anh vào đây..."></textarea>
+      <div class="e1-toolbar">
+        <button type="button" id="e1-btn-timer">⏱ Bắt đầu đếm ngược 60s</button>
+        <button type="button" id="e1-btn-check">✓ Chấm điểm bài nói ngay</button>
+        <span id="e1-clock" style="font-family: var(--font-mono); font-weight: 700;">60s sẵn sàng</span>
+      </div>
+      <div class="e1-result" id="e1-feedback">Chưa có bài nộp — hãy thử tự diễn đạt lại theo ý hiểu của bạn nhé!</div>
+    </div>
+  </section>
+</main>
+<script src="assets/glossary.js"></script>
+<script>
+(function () {
+  var mount = document.getElementById("t2-cache-mount");
+  if (mount) {
+    mount.innerHTML =
+      '<div class="live-controls">' +
+        '<label>1. Tỷ lệ thao tác GHI / Cập nhật key <span class="val-readout" id="t2-v-wr">0.1% Ghi (99.9% Đọc)</span>' +
+          '<input id="t2-in-wr" type="range" min="0" max="30" step="1" value="0"></label>' +
+        '<label>2. Số lượng phần tử trong Cache <span class="val-readout" id="t2-v-sz">50.000 keys</span>' +
+          '<input id="t2-in-sz" type="range" min="5" max="250" step="5" value="50"></label>' +
+      '</div>';
+
+    var iWr = document.getElementById("t2-in-wr");
+    var iSz = document.getElementById("t2-in-sz");
+
+    function updT2() {
+      var rawW = Number(iWr.value);
+      var wrPct = rawW === 0 ? 0.1 : rawW;
+      var szK = Number(iSz.value);
+
+      document.getElementById("t2-v-wr").textContent = wrPct + "% Ghi (" + (100 - wrPct).toFixed(rawW === 0 ? 1 : 0) + "% Đọc)";
+      document.getElementById("t2-v-sz").textContent = szK + ".000 keys";
+
+      var sRw = Math.max(12, Math.round(32 - wrPct * 0.7));
+      var cowPenalty = (wrPct * szK) / 14;
+      var sCow = Math.max(8, Math.min(100, Math.round(100 - cowPenalty)));
+      var sShard = Math.max(55, Math.min(94, Math.round(92 - wrPct * 0.65)));
+
+      document.getElementById("t2-l1").textContent = "Điểm thông lượng: " + sRw + "/100 (Nghẽn readerCount 64 nhân)";
+      document.getElementById("t2-l2").textContent = sCow >= 80
+        ? ("✓ Vô địch: " + sCow + "/100 (0 khóa đọc, rất ít chép lại)")
+        : ("✕ Sụt còn " + sCow + "/100 (Tốn RAM & CPU chép " + szK + "k key!)");
+      document.getElementById("t2-l3").textContent = sShard >= sCow
+        ? ("✓ Chiến thắng: " + sShard + "/100 (Ghi O(1), chia tải 64 ngăn)")
+        : ("Ổn định cao: " + sShard + "/100 (Ghi O(1) theo từng ngăn)");
+
+      document.getElementById("t2-b1").setAttribute("width", String(Math.round(sRw * 8.8)));
+      document.getElementById("t2-b2").setAttribute("width", String(Math.round(sCow * 8.8)));
+      document.getElementById("t2-b2").setAttribute("class", sCow >= 70 ? "bar-ok" : (sCow >= 35 ? "bar-warn" : "bar-risk"));
+      document.getElementById("t2-b3").setAttribute("width", String(Math.round(sShard * 8.8)));
+
+      document.getElementById("t2-verdict").textContent = sCow > sShard
+        ? ("Kết luận (" + wrPct + "% Ghi): Chọn atomic.Pointer[T] CoW — 0 khóa đọc, rất ít phải chép lại!")
+        : ("Kết luận (" + wrPct + "% Ghi, " + szK + "k key): Chọn 64-Shard RWMutex Map — ghi O(1), không nổ GC!");
+    }
+
+    iWr.addEventListener("input", updT2);
+    iSz.addEventListener("input", updT2);
+    updT2();
+  }
+
+  var btnTimer = document.getElementById("e1-btn-timer");
+  var btnCheck = document.getElementById("e1-btn-check");
+  var clockEl = document.getElementById("e1-clock");
+  var inputEl = document.getElementById("e1-input");
+  var fbEl = document.getElementById("e1-feedback");
+  var tId = null;
+  var left = 60;
+
+  if (btnTimer) {
+    btnTimer.addEventListener("click", function () {
+      clearInterval(tId);
+      left = 60;
+      inputEl.focus();
+      clockEl.textContent = "Đang đếm: 60s";
+      tId = setInterval(function () {
+        left--;
+        if (left <= 0) {
+          clearInterval(tId);
+          clockEl.textContent = "Hết 60 giây! Bấm chấm điểm nhé.";
+        } else {
+          clockEl.textContent = "Còn lại: " + left + "s";
+        }
+      }, 1000);
+    });
+  }
+
+  if (btnCheck) {
+    btnCheck.addEventListener("click", function () {
+      var txt = (inputEl.value || "").toLowerCase();
+      if (txt.trim().length < 25) {
+        fbEl.textContent = "Bạn hãy viết ít nhất 2–3 câu giải thích cơ chế bên trong map trước khi bấm chấm điểm nhé!";
+        return;
+      }
+      var banned = [];
+      if (/thread-safe|thread safe|an toàn luồng/.test(txt)) banned.push('"thread-safe / an toàn luồng"');
+      if (/\block\b|\blocks\b|\blocked\b|\blocking\b|\bmutex\b|\bkhóa\b/.test(txt)) banned.push('"lock / khóa"');
+      if (/\bqueue\b|\bqueues\b|hàng đợi/.test(txt)) banned.push('"queue / hàng đợi"');
+
+      var hits = 0;
+      if (/bucket|bảng băm|hmap|ngăn/.test(txt)) hits++;
+      if (/evacuat|rehash|grow|mở rộng|nhân đôi|dời|con trỏ|pointer/.test(txt)) hits++;
+      if (/hashwriting|flag|bit|cờ/.test(txt)) hits++;
+      if (/throw|fatal|recover|sập|chí mạng/.test(txt)) hits++;
+
+      if (banned.length > 0) {
+        fbEl.textContent = "✕ PHẠM QUY TỪ CẤM: Bạn vừa lỡ dùng " + banned.join(", ") + "! Hãy thay bằng cụm 'không có bước phối hợp thứ tự thời gian' và mô tả thẳng cờ hashWriting + dời mảng bucket nhé!";
+      } else {
+        fbEl.textContent = "✓ XUẤT SẮC (0 TỪ CẤM)! Bạn đã nêu trúng " + hits + "/4 bánh răng cơ khí cốt lõi (1. Bảng băm hmap/buckets · 2. Nhân đôi/di dời bucket sửa con trỏ · 3. Bit cờ hashWriting phát hiện xung đột · 4. Lệnh runtime.throw fatal không thể recover).";
+      }
+    });
+  }
+})();
+</script>
+</body>
+</html>

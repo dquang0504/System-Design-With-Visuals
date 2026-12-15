@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 1 · Giải phẫu ruột hchan (buf, sudog, Direct Copy) và Mutex Normal vs Starvation 1ms</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .sim-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px 16px;
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    margin-bottom: 12px;
+  }
+  .sim-bar button {
+    font: 600 12.5px var(--font-mono);
+    padding: 7px 12px;
+    border-radius: var(--r-1);
+    border: 1px solid var(--border-bright);
+    background: var(--bg);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .sim-bar button.primary { background: var(--accent-dim); border-color: var(--accent); }
+  .svg-h { fill: var(--text); font: 600 15px var(--font-body); }
+  .svg-m { fill: var(--text-dim); font: 500 14px var(--font-mono); }
+  .c-ok { fill: color-mix(in srgb, var(--ok) 18%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  .c-warn { fill: color-mix(in srgb, var(--warn) 20%, var(--surface)); stroke: var(--warn); stroke-width: 2; }
+  @media print { .sim-bar { display: none; } }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="7 trang phụ nền tảng">
+    <a href="hchan-sudog-mutex.html" aria-current="page">1. hchan &amp; Mutex 1ms</a>
+    <a href="race-detector-tsan.html">2. Race Detector (-race)</a>
+    <a href="rwmutex-cacheline-atomic.html">3. Cache Line &amp; Atomic</a>
+    <a href="select-nil-channel-table.html">4. Select &amp; 9 ô Channel</a>
+    <a href="errgroup-waitgroup-traps.html">5. Errgroup &amp; Bug AI</a>
+    <a href="syncmap-sharded-cache.html">6. sync.Map &amp; Sharding</a>
+    <a href="map-crash-60s.html">7. Vụ nổ Map 60s</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-hchan">
+    <p class="eyebrow">Trang phụ nền tảng 1 / 7 · Mở nắp ca-pô của Channel và sync.Mutex</p>
+    <h1>Bên trong <code>chan</code> là một <span class="num">băng chuyền tròn có khóa</span>, còn <code>Mutex</code> biết tự chuyển sang <span class="num">chế độ Cứu Đói</span> sau đúng 1 ms</h1>
+    <p class="lead">Trang này trang bị toàn bộ nền tảng hình ảnh để bạn làm chủ câu hỏi <b>Q1</b> và <b>Trade-off T1</b>.</p>
+  </header>
+
+  <div class="story-banner" id="sec-sudog">
+    <span class="chip info">1. Giải phẫu bàn giao món hchan &amp; Tuyệt chiêu "Đút thẳng sang bàn" (Direct Stack Copy)</span>
+    <p>Khi bạn viết <code>ch := make(chan MonAn, 4)</code>, Go tạo trên Heap một chiếc bàn tên là <b><code>hchan</code></b> gồm 4 bộ phận:<br>
+    • <b><code>buf</code> (Mảng vòng 4 khay):</b> Có kim chỉ ô đặt món <code>sendx</code> và kim chỉ ô lấy món <code>recvx</code>.<br>
+    • <b><code>lock</code> (Một ổ khóa Mutex nhẹ của runtime):</b> Bảo vệ chiếc bàn khỏi hai tay cùng thò vào.<br>
+    • <b><code>sendq</code> &amp; <code>recvq</code> (Hai hàng ghế ngồi chờ):</b> Khi khay đầy hoặc trống, goroutine ngồi vào ghế chờ, cầm theo tấm vé <b><code>sudog</code></b> ghi địa chỉ biến dữ liệu của nó rồi đi ngủ (<code>gopark</code>).<br>
+    • <b id="sec-direct">Tuyệt chiêu Direct Stack Copy (<code>sendDirect</code>):</b> Nếu anh phục vụ <code>G_nhận</code> đã ngồi há miệng chờ sẵn trên ghế <code>recvq</code>, khi đầu bếp <code>G_gửi</code> bưng món tới, Go <b>KHÔNG đặt món lên băng chuyền rồi bắt người kia tự bốc</b>, mà cho <code>G_gửi</code> <b>chép thẳng món ăn sang mặt bàn Stack của <code>G_nhận</code></b>! Nhờ vậy tiết kiệm được 1 lần chép bộ nhớ và không cần chạm vào mảng <code>buf</code>!</p>
+  </div>
+
+  <div class="story-banner" id="sec-mutex">
+    <span class="chip warn">2. Hai nhân cách của sync.Mutex: Normal Mode vs Starvation Mode (1 ms)</span>
+    <p>Khi ổ khóa vừa mở ra, có 2 ứng viên cùng muốn lấy chìa: <b>Người A</b> (đứng đầu hàng ghế chờ vừa được gọi dậy) và <b>Người B</b> (một goroutine mới toanh đang chạy sẵn trên lõi CPU vừa lao tới cửa):<br>
+    • <b>Chế độ Normal (Mặc định — Ưu tiên tổng thông lượng):</b> Go cho phép <b>Người B đang trên CPU ăn gian giật khóa trước</b>! Tại sao bất công vậy? Vì Người B đang nắm sẵn lõi CPU nóng hổi, cho nó chạy luôn sẽ nhanh hơn nhiều so với việc chờ Người A lồm cồm thức dậy đổi ca! Người A thua cuộc lại bị nhét về đầu hàng chờ.<br>
+    • <b>Chế độ Starvation (Cứu đói sau 1 ms — Bảo vệ độ trễ đuôi p99):</b> Nếu Người A bị đám ma mới cướp lượt liên tục đến mức <b>đứng chờ quá <code>1 mili-giây</code></b>, ổ khóa nổi giận gạt sang <b>Starvation Mode</b>! Từ giây phút đó, ma mới tới cửa bị <b>cấm quay vòng tranh giành</b> (xếp thẳng xuống cuối hàng); ai mở khóa sẽ <b>trao chìa khóa tận tay (handoff)</b> cho đúng Người A ở đầu hàng!</p>
+  </div>
+
+  <section>
+    <div class="sec-head">
+      <p class="ve-label caps">Thử nghiệm hai chế độ Mutex</p>
+      <h2>Bấm đổi giữa Normal Mode và Starvation Mode (&gt; 1 ms) để xem ai giành được chìa khóa</h2>
+    </div>
+
+    <figure id="fig-mtx-sim">
+      <div id="mx-mount"></div>
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 880 210" role="img" aria-label="Mô phỏng cuộc đua giành khóa sync.Mutex giữa người đứng đầu hàng chờ và goroutine mới đang chạy trên CPU">
+          <g id="mx-layer"></g>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Ổ khóa tự quay về Normal Mode ngay khi người vừa nhận khóa là người cuối cùng trong hàng hoặc có thời gian chờ dưới 1 ms.</figcaption>
+    </figure>
+  </section>
+</main>
+<script src="../assets/glossary.js"></script>
+<script>
+(function () {
+  var mount = document.getElementById("mx-mount");
+  var layer = document.getElementById("mx-layer");
+  if (!mount || !layer) return;
+
+  mount.innerHTML =
+    '<div class="sim-bar">' +
+      '<button type="button" class="primary" id="btn-norm">1. Normal Mode (Chờ &lt; 1 ms — Ưu tiên tốc độ)</button>' +
+      '<button type="button" id="btn-starv">2. Starvation Mode (Đã chờ &gt; 1 ms — Cứu đói FIFO)</button>' +
+    '</div>';
+
+  function draw(starv) {
+    if (!starv) {
+      layer.innerHTML =
+        '<text class="svg-h" x="25" y="32">Normal Mode: Ma mới đang chạy trên CPU (spin) được giật khóa để khỏi tốn công đổi ca!</text>' +
+        '<rect class="c-warn" x="25" y="56" width="265" height="125" rx="7"/>' +
+        '<text class="svg-h" x="157" y="94" text-anchor="middle">Người A (Đầu hàng chờ)</text>' +
+        '<text class="svg-m" x="157" y="124" text-anchor="middle">Mới chờ 0.3 ms → Thua cuộc</text>' +
+        '<text class="svg-m" x="157" y="150" text-anchor="middle">Quay lại đứng đầu hàng tiếp</text>' +
+
+        '<rect class="c-ok" x="315" y="56" width="265" height="125" rx="7"/>' +
+        '<text class="svg-h" x="447" y="94" text-anchor="middle">Người B (Đang trên CPU)</text>' +
+        '<text class="svg-m" x="447" y="124" text-anchor="middle">✓ Giật được khóa ngay!</text>' +
+        '<text class="svg-m" x="447" y="150" text-anchor="middle">Thông lượng trung bình cực cao</text>' +
+
+        '<rect class="c-ok" x="605" y="56" width="250" height="125" rx="7"/>' +
+        '<text class="svg-h" x="730" y="94" text-anchor="middle">Đồng hồ canh đói</text>' +
+        '<text class="svg-m" x="730" y="124" text-anchor="middle">0.3 ms &lt; Ngưỡng 1.0 ms</text>' +
+        '<text class="svg-m" x="730" y="150" text-anchor="middle">Giữ nguyên Normal Mode</text>';
+    } else {
+      layer.innerHTML =
+        '<text class="svg-h" x="25" y="32">⚡ Starvation Mode (&gt; 1 ms): Cấm ma mới cướp lượt — Trao thẳng chìa cho Người A!</text>' +
+        '<rect class="c-ok" x="25" y="56" width="265" height="125" rx="7"/>' +
+        '<text class="svg-h" x="157" y="94" text-anchor="middle">Người A (Chờ 1.2 ms!)</text>' +
+        '<text class="svg-m" x="157" y="124" text-anchor="middle">✓ Được trao thẳng chìa khóa!</text>' +
+        '<text class="svg-m" x="157" y="150" text-anchor="middle">Chặn đứng thảm họa treo p99</text>' +
+
+        '<rect class="c-warn" x="315" y="56" width="265" height="125" rx="7"/>' +
+        '<text class="svg-h" x="447" y="94" text-anchor="middle">Người B (Ma mới vừa tới)</text>' +
+        '<text class="svg-m" x="447" y="124" text-anchor="middle">✕ Cấm spin tranh khóa!</text>' +
+        '<text class="svg-m" x="447" y="150" text-anchor="middle">Xếp nghiêm chỉnh xuống cuối</text>' +
+
+        '<rect class="c-warn" x="605" y="56" width="250" height="125" rx="7"/>' +
+        '<text class="svg-h" x="730" y="94" text-anchor="middle">Cờ mutexStarving = 1</text>' +
+        '<text class="svg-m" x="730" y="124" text-anchor="middle">Đã vượt ngưỡng 1.0 ms!</text>' +
+        '<text class="svg-m" x="730" y="150" text-anchor="middle">Xả hết hàng mới tắt cờ</text>';
+    }
+  }
+
+  document.getElementById("btn-norm").addEventListener("click", function () { draw(false); });
+  document.getElementById("btn-starv").addEventListener("click", function () { draw(true); });
+  draw(false);
+})();
+</script>
+</body>
+</html>

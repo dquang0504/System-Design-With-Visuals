@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 2 · Race Detector (-race / ThreadSanitizer) hoạt động thế nào và Điểm mù trên CI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .slot-ok rect { fill: color-mix(in srgb, var(--ok) 18%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  .slot-risk rect { fill: color-mix(in srgb, var(--risk) 22%, var(--surface)); stroke: var(--risk); stroke-width: 2; }
+  .slot-ok text, .slot-risk text { fill: var(--text); font: 600 14px var(--font-mono); text-anchor: middle; }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="7 trang phụ nền tảng">
+    <a href="hchan-sudog-mutex.html">1. hchan &amp; Mutex 1ms</a>
+    <a href="race-detector-tsan.html" aria-current="page">2. Race Detector (-race)</a>
+    <a href="rwmutex-cacheline-atomic.html">3. Cache Line &amp; Atomic</a>
+    <a href="select-nil-channel-table.html">4. Select &amp; 9 ô Channel</a>
+    <a href="errgroup-waitgroup-traps.html">5. Errgroup &amp; Bug AI</a>
+    <a href="syncmap-sharded-cache.html">6. sync.Map &amp; Sharding</a>
+    <a href="map-crash-60s.html">7. Vụ nổ Map 60s</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-tsan">
+    <p class="eyebrow">Trang phụ nền tảng 2 / 7 · Camera giám sát bộ nhớ động chứ không phải thầy bói đọc code tĩnh</p>
+    <h1>Cờ <code>-race</code> gắn <span class="num">sổ nhật ký bóng (Shadow Memory)</span> lên từng ô RAM — nhưng đường code nào Test không bước vào thì Camera <span class="num">mù 100%</span>!</h1>
+    <p class="lead">Trang này giải thích rõ cơ chế bên dưới câu <b>Q2</b> và bài toán Canary 1% ở <b>Trade-off T5</b>.</p>
+  </header>
+
+  <div class="story-banner" id="sec-hb">
+    <span class="chip info">Ba sự thật cốt lõi về Go Race Detector (Động cơ ThreadSanitizer v2)</span>
+    <p>• <b>1. Trình biên dịch chèn mã gián điệp:</b> Khi bật <code>go test -race</code> hoặc <code>go build -race</code>, trình biên dịch tự chèn lệnh gọi hàm theo dõi vào <b>MỌI thao tác đọc/ghi bộ nhớ</b> trong chương trình của bạn.<br>
+    • <b>2. Sổ Bóng (Shadow Memory) &amp; Đồng hồ Vector (Vector Clocks):</b> Cứ mỗi khối <b>8 byte RAM thật</b> của ứng dụng, động cơ TSan cấp thêm <b>4 ô nhớ bóng (Shadow Words)</b> ghi lại: <i>"Goroutine nào vừa chạm vào 8 byte này, là Đọc hay Ghi, ở nhịp đồng hồ logic thứ mấy?"</i>. Khi Goroutine B chạm vào cùng 8 byte đó mà ít nhất một bên là Ghi, TSan đối chiếu hai đồng hồ Vector xem giữa A và B có giao ước <b>Happens-Before</b> (như đi qua cùng 1 Mutex hay gửi/nhận Channel) không. Nếu <b>không có</b> → Báo động <code>WARNING: DATA RACE</code> ngay lập tức (dù hai lệnh chạy cách nhau vài mili-giây chứ không cần đụng đúng cùng 1 nano-giây)!<br>
+    • <b>3. Tại sao CI chạy <code>-race</code> xanh mượt mà lên Production vẫn nổ Panic?</b> Vì <code>-race</code> chỉ theo dõi các lệnh <b>thực sự được thực thi lúc chạy</b>! Nếu nhánh code bị lỗi nằm trong hàm <code>if err == ErrRedisTimeout</code> mà bộ Unit Test trên CI không bao giờ giả lập cảnh Redis timeout đồng thời cho 2 request cùng 1 user, Camera chưa từng nhìn thấy nhánh đó nên báo XANH!</p>
+  </div>
+
+  <figure class="ve-steps" id="fig-tsan">
+    <div class="frame">
+      <svg class="ve-svg" viewBox="0 0 920 295" role="img" aria-label="Sơ đồ Shadow Memory ghi lại dấu vân tay của Goroutine 1 và Goroutine 2 để phát hiện Data Race, và điểm mù khi nhánh lỗi không chạy trên CI">
+        <path class="ve-e" data-s="1 2" d="M275 95H340"/>
+        <path class="ve-e is-hot" data-s="2" d="M275 215H340"/>
+        <path class="ve-e is-hot" data-s="3" d="M615 155H660"/>
+
+        <circle class="ve-tok" data-s="1" r="6" style="offset-path: path('M275 95H340'); --dur: 700ms"/>
+        <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M275 215H340'); --dur: 700ms"/>
+        <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M615 155H660'); --dur: 750ms"/>
+
+        <g class="ve-n" data-s="0 1">
+          <rect class="sh" x="25" y="52" width="250" height="86" rx="6"/>
+          <text x="150" y="86">Goroutine G1: Ghi biến X</text>
+          <text class="sub" x="150" y="114">Không dùng Mutex khóa</text>
+        </g>
+
+        <g class="ve-n" data-s="0 2">
+          <rect class="sh" x="25" y="172" width="250" height="86" rx="6"/>
+          <text x="150" y="206">Goroutine G2: Đọc biến X</text>
+          <text class="sub" x="150" y="234">Không có quan hệ Trước-Sau</text>
+        </g>
+
+        <g class="ve-n is-key" data-s="0 1 2 3">
+          <rect class="sh" x="340" y="96" width="275" height="116" rx="6"/>
+          <text x="477" y="132">Shadow Memory (RAM ×5–10)</text>
+          <text class="sub" x="477" y="160">Lưu 4 dấu vân tay / 8B RAM</text>
+          <text class="sub" x="477" y="186">So khớp đồng hồ Vector Clock</text>
+        </g>
+
+        <g class="ve-at slot-risk" data-s="2">
+          <rect x="660" y="52" width="235" height="86" rx="6"/>
+          <text x="777" y="86">⚡ Bắt sống DATA RACE!</text>
+          <text x="777" y="114">Không có false-positive!</text>
+        </g>
+
+        <g class="ve-at slot-ok" data-s="3">
+          <rect x="660" y="172" width="235" height="86" rx="6"/>
+          <text x="777" y="206">! Điểm mù của CI Test</text>
+          <text x="777" y="234">Nhánh không chạy = Mù tịt!</text>
+        </g>
+      </svg>
+    </div>
+    <div class="ve-player">
+      <ol class="ve-cap">
+        <li data-n="1/3">Ghi dấu vân tay 1: G1 ghi vào địa chỉ X, TSan lưu ngay (ID=G1, Ghi, Clock=t1) vào vùng Shadow Memory tương ứng của X.</li>
+        <li data-n="2/3">Phát hiện xung đột chính xác 100%: G2 đọc địa chỉ X, TSan kiểm tra thấy lần Ghi t1 của G1 không hề nằm trước đồng hồ hiện tại của G2 (thiếu đồng bộ khóa/kênh) → Báo lỗi ngay mà không bao giờ báo nhầm (zero false positives)!</li>
+        <li data-n="3/3">Ba lý do CI xanh mà Prod vẫn chết: (1) Test trên CI chỉ chạy tuần tự 1 goroutine hoặc thiếu nhánh lỗi hiếm (timeout/fallback); (2) Bộ đệm 4 Shadow Words bị xoay vòng ghi đè bởi các goroutine khác trước khi lệnh xung đột kịp chạy; (3) Biến C bên ngoài cgo không được Go instrumentation gắn camera!</li>
+      </ol>
+      <button data-go="-1" aria-label="Bước trước">←</button>
+      <button data-play>Play</button>
+      <input type="range" min="0" value="0" aria-label="Bước">
+      <button data-go="1" aria-label="Bước tiếp">→</button>
+    </div>
+    <figcaption><span class="fig-n"></span>Cái giá của <code>-race</code>: Tốn thêm khoảng <b>5–10 lần RAM</b> và chậm hơn <b>2–10 lần CPU</b>, vì vậy ta chỉ bật nó trên CI và trên ~1% Pod Canary dò mìn ở Production!</figcaption>
+  </figure>
+</main>
+<script src="../assets/glossary.js"></script>
+</body>
+</html>

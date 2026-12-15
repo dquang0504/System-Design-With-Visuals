@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="vi" data-register="blueprint">
+<head>
+<title>Trang phụ 4 · Lệnh select, Mẹo gán ch = nil và Bảng cửu chương 9 ô Channel</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="kit.css" data-ve-kit>
+<link rel="stylesheet" href="../assets/glossary.css">
+<style>
+  :root {
+    --font-body: 'Be Vietnam Pro', sans-serif;
+    --font-display: 'Be Vietnam Pro', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+  @media screen { .frame .ve-svg { min-width: 880px; } }
+  .cell-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin: 12px 0;
+  }
+  .cell-btn {
+    font: 600 13px var(--font-mono);
+    padding: 10px;
+    border-radius: var(--r-1);
+    border: 1px solid var(--border-bright);
+    background: var(--surface);
+    color: var(--text);
+    cursor: pointer;
+    text-align: center;
+  }
+  .cell-btn:hover, .cell-btn[aria-pressed="true"] {
+    border-color: var(--accent);
+    background: var(--accent-dim);
+  }
+  .cell-detail {
+    padding: 14px 16px;
+    background: var(--surface);
+    border: 1.5px solid var(--accent);
+    border-radius: var(--r-2);
+    margin-bottom: 18px;
+  }
+</style>
+</head>
+<body>
+<div class="concept-topbar">
+  <a id="concept-back-link" class="concept-back-btn" href="../index.html">← Quay lại Bài Chính</a>
+  <nav class="concept-nav-pills" aria-label="7 trang phụ nền tảng">
+    <a href="hchan-sudog-mutex.html">1. hchan &amp; Mutex 1ms</a>
+    <a href="race-detector-tsan.html">2. Race Detector (-race)</a>
+    <a href="rwmutex-cacheline-atomic.html">3. Cache Line &amp; Atomic</a>
+    <a href="select-nil-channel-table.html" aria-current="page">4. Select &amp; 9 ô Channel</a>
+    <a href="errgroup-waitgroup-traps.html">5. Errgroup &amp; Bug AI</a>
+    <a href="syncmap-sharded-cache.html">6. sync.Map &amp; Sharding</a>
+    <a href="map-crash-60s.html">7. Vụ nổ Map 60s</a>
+  </nav>
+</div>
+<main>
+  <header id="sec-select">
+    <p class="eyebrow">Trang phụ nền tảng 4 / 7 · Bảng cửu chương bắt buộc thuộc lòng của lập trình viên Go</p>
+    <h1>Đọc từ Channel đã đóng <span class="num">trả về 0 ngay lập tức</span> (gây đốt 100% CPU), còn đọc từ <code>nil</code> Channel <span class="num">ngủ yên mãi mãi</span>!</h1>
+    <p class="lead">Sự đối lập thú vị này chính là chìa khóa giải quyết trọn vẹn hai câu hỏi phỏng vấn <b>Q5</b> và <b>Q6</b>.</p>
+  </header>
+
+  <div class="story-banner" id="sec-niltrick">
+    <span class="chip warn">Tại sao vòng lặp for-select đọc 2 channel lại bỗng dưng đốt cháy 100% lõi CPU?</span>
+    <p>Giả sử bạn gộp dữ liệu từ 2 ống <code>ch1</code> và <code>ch2</code> bằng vòng lặp <code>for { select { case x, ok := &lt;-ch1: ... case y, ok := &lt;-ch2: ... } }</code>:<br>
+    1. Khi <code>ch1</code> hết hàng và được người gửi gọi <code>close(ch1)</code>, nhiều người mới lầm tưởng nhánh <code>&lt;-ch1</code> sẽ tự ngừng chạy. <b>SAI!</b> Theo luật của Go, <b>đọc một channel đã đóng KHÔNG BAO GIỜ CHẶN</b> — nó lập tức trả về <code>(giá_trị_0, ok = false)</code> trong 0 nano-giây!<br>
+    2. Thế là ở triệu vòng lặp kế tiếp, trong lúc <code>ch2</code> đang chờ mạng chưa có tin mới, lệnh <code>select</code> thấy nhánh <code>&lt;-ch1</code> lúc nào cũng "sẵn sàng trả về số 0" nên chạy điên cuồng hàng chục triệu vòng mỗi giây, đốt cháy <b>100% CPU</b>!<br>
+    3. <b>Cú lật kèo thần thánh (<code>if !ok { ch1 = nil }</code>):</b> Vì <b>đọc/ghi trên một biến channel bằng <code>nil</code> luôn bị chặn vĩnh viễn</b>, lệnh <code>select</code> được thiết kế để <b>bỏ qua hoàn toàn mọi nhánh có channel là <code>nil</code></b>! Gán <code>ch1 = nil</code> giống như tháo công tắc của riêng cửa số 1 ra khỏi bảng điện, nhường CPU ngủ êm chờ riêng cửa số 2!</p>
+  </div>
+
+  <section id="sec-table">
+    <div class="sec-head">
+      <p class="ve-label caps">Bảng 9 ô tương tác (Câu Q6)</p>
+      <h2>Bấm vào từng ô trong 9 tổ hợp để xem hành vi chính xác của Go Runtime</h2>
+    </div>
+
+    <div class="cell-grid" id="chan9-grid"></div>
+    <div class="cell-detail" id="chan9-out">Bấm vào một ô bất kỳ phía trên để xem kết quả và lý do thiết kế!</div>
+  </section>
+</main>
+<script src="../assets/glossary.js"></script>
+<script>
+(function () {
+  var DATA = [
+    { label: "1. Gửi vào NIL chan", res: "BLOCK MÃI MÃI (Đứng ngủ vĩnh viễn)", why: "Chưa khởi tạo make(chan) nên không có bàn hchan. Trong select, nhánh này bị bỏ qua hoàn toàn (rất hữu ích để tắt nhánh gửi động!)." },
+    { label: "2. Nhận từ NIL chan", res: "BLOCK MÃI MÃI (Đứng ngủ vĩnh viễn)", why: "Cơ sở của mẹo 'if !ok { ch = nil }' giúp tắt sạch nhánh đã đóng trong vòng lặp for-select chống quay rỗng 100% CPU!" },
+    { label: "3. Đóng (close) NIL chan", res: "✕ PANIC! (close of nil channel)", why: "Không thể đóng một đường ống chưa từng tồn tại — báo lỗi lập trình rõ ràng ngay lập tức." },
+    { label: "4. Gửi vào OPEN chan", res: "THÀNH CÔNG hoặc BLOCK chờ chỗ trống", why: "Nếu có người đang chờ ở recvq thì chép thẳng sang stack; nếu còn chỗ trong buf thì bỏ vào buf; nếu đầy thì đi ngủ ở sendq." },
+    { label: "5. Nhận từ OPEN chan", res: "THÀNH CÔNG (v, true) hoặc BLOCK chờ hàng", why: "Nếu buf có sẵn hàng hoặc có người chờ ở sendq thì lấy ngay kèm ok = true; nếu trống trơn thì đi ngủ ở recvq." },
+    { label: "6. Đóng (close) OPEN chan", res: "✓ THÀNH CÔNG & Phát loa đánh thức!", why: "Đặt cờ closed = 1, đánh thức toàn bộ goroutine trong recvq (nhận giá trị 0, false) và đánh thức sendq (để chúng nổ panic!)." },
+    { label: "7. Gửi vào CLOSED chan", res: "✕ PANIC! (send on closed channel)", why: "Cửa hàng đã tuyên bố đóng cửa vĩnh viễn mà còn nhét thêm hàng vào thì hàng đó sẽ mồ côi — vì vậy CHỈ NGƯỜI GỬI mới được phép close!" },
+    { label: "8. Nhận từ CLOSED chan", res: "✓ KHÔNG BAO GIỜ CHẶN! Hút nốt buf rồi trả (zero, false)", why: "Cho phép người nhận đọc sạch phần dữ liệu còn sót trong bộ đệm, sau đó trả ngay (0, false) cho mọi người cùng biết kênh đã đóng." },
+    { label: "9. Đóng lại CLOSED chan", res: "✕ PANIC! (close of closed channel)", why: "Lỗi kinh điển khi 2 goroutine cùng gọi close(ch) mà không dùng sync.Once hoặc không giao cho 1 điều phối viên duy nhất đóng!" }
+  ];
+
+  var grid = document.getElementById("chan9-grid");
+  var out = document.getElementById("chan9-out");
+  if (!grid || !out) return;
+
+  grid.innerHTML = DATA.map(function (it, idx) {
+    return '<button type="button" class="cell-btn" data-i="' + idx + '" aria-pressed="' + (idx === 1 ? "true" : "false") + '">' + it.label + '</button>';
+  }).join("");
+
+  function show(i) {
+    var d = DATA[i];
+    out.innerHTML = "<strong>" + d.label + " → " + d.res + "</strong><p style='margin:6px 0 0 0;color:var(--text-dim)'>" + d.why + "</p>";
+  }
+
+  var btns = grid.querySelectorAll("button");
+  for (var i = 0; i < btns.length; i++) {
+    btns[i].addEventListener("click", function () {
+      var idx = Number(this.getAttribute("data-i"));
+      for (var j = 0; j < btns.length; j++) btns[j].setAttribute("aria-pressed", btns[j] === this ? "true" : "false");
+      show(idx);
+    });
+  }
+  show(1);
+})();
+</script>
+</body>
+</html>
