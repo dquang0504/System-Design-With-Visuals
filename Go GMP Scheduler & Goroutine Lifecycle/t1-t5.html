@@ -1260,11 +1260,11 @@ for (const root of document.querySelectorAll('.ve-steps')) {
   range?.addEventListener('input', () => { stop(); show(+range.value); });
   play?.addEventListener('click', () => {
     if (timer) return stop();
-    if (i === n - 1) show(0);
+    show(i === n - 1 ? 0 : i); // from the last step, start over; otherwise run the current step, then go on
     play.textContent = 'Pause';
     timer = setInterval(() => (i < n - 1 ? show(i + 1) : stop()), 3500);
   });
-  show(n - 1); // open on the full picture; Play replays from step 1
+  show(0); // open on step 1; the reader steps or plays forward from there
   root.classList.add('is-still'); // same task as show(), so the last token never starts until the reader steps
   addEventListener('beforeprint', () => { show(n - 1); root.classList.add('is-still'); }); // print shows the end state
 }
