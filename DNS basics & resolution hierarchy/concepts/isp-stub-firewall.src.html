@@ -134,6 +134,13 @@
         </tbody>
       </table>
     </div>
+
+    <div class="story-banner">
+      <span class="chip warn">Tại sao khi Server cháy, Sổ gốc không bắn tin bảo ISP xóa Cache (Invalidate) ngay cho lẹ?</span>
+      <p><b>1. DNS là giao thức PULL 1 chiều (Phát tờ rơi không lưu số điện thoại):</b> Khi Viettel, VNPT, <code>8.8.8.8</code> và hàng triệu cục Wi-Fi trên thế giới ghé hỏi IP, Sổ gốc phát tờ kết quả qua gói UDP rồi quên sạch ai vừa hỏi. Không có danh sách người nhận và chuẩn DNS (RFC 1034) cũng không tồn tại lệnh Push xóa cache từ xa.<br>
+      <b>2. Nếu mở cửa nhận lệnh xóa cache từ bên ngoài, Hacker sẽ cướp toàn bộ Internet:</b> Kẻ tấn công chỉ cần giả mạo gói tin UDP bắn vào ISP xúi <i>"Server ngân hàng cháy rồi, xóa cache đổi sang IP của tao ngay!"</i> (DNS Cache Poisoning). Vì thế ISP tuyệt đối chỉ cập nhật cache khi chính nó hết hạn TTL và chủ động đi hỏi!<br>
+      <b>3. Tại sao ISP lại tự ý kéo dài TTL 60s thành 300s?</b> Không phải lỗi ngẫu nhiên mà là cấu hình <code>min-cache-ttl</code> chủ đích của nhiều nhà mạng nhằm giảm tải CPU cho máy chủ DNS của họ và tiết kiệm băng thông cáp quang quốc tế!</p>
+    </div>
   </section>
 </main>
 <script src="../assets/glossary.js"></script>

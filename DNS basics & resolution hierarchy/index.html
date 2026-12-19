@@ -580,7 +580,7 @@ summary { cursor: pointer; font: 500 var(--t-label) var(--font-mono); margin-bot
     <div class="story-banner">
       <span class="chip info">Tình huống tại Quán Trà Sữa</span>
       <p>Chi nhánh Quận 1 (<code>Số 10</code>) bất ngờ bị cháy bếp! Ông chủ vội vàng sửa cuốn sổ gốc <a class="ve-term" href="concepts/zone-apex-records.html#sec-auth" data-term="auth-ns">Authoritative DNS</a> đổi sang Chi nhánh Quận 3 (<code>Số 20</code>). Ông chủ đinh ninh rằng: <i>"Mình đã ghi hạn giấy nhớ <a class="ve-term" href="concepts/dns-ip-ttl.html#sec-ttl" data-term="ttl">TTL</a> chỉ có 60 giây thôi, chậm nhất 1 phút là khách sang Quận 3 hết!"</i>.<br>
-      <b>Thực tế phũ phàng:</b> Mất trước <b>30 giây</b> máy đo mới khẳng định bếp Quận 1 cháy thật; sau đó tổng đài nhà mạng <a class="ve-term" href="concepts/isp-stub-firewall.html#sec-isp" data-term="isp">ISP</a> vì lười gọi lại nên tự ý giữ số cũ suốt <b>180–300 giây</b>; cộng thêm tờ giấy nhớ của <a class="ve-term" href="concepts/isp-stub-firewall.html#sec-stub" data-term="stub">Stub Resolver</a> trong điện thoại khách! Ngược lại, Cloudflare dùng <a class="ve-term" href="concepts/bgp-anycast.html#sec-anycast" data-term="anycast">BGP Anycast</a>: cả chi nhánh Sài Gòn lẫn Tokyo đeo chung <b>một biển số <code>104.16.0.1</code></b> — bếp Sài Gòn vừa tắt thở, cảnh sát giao thông ở ngã tư mạng (<a class="ve-term" href="concepts/bgp-anycast.html#sec-bgp" data-term="bgp">BGP</a>) lập tức gạt rào bẻ làn xe sang Tokyo trong <b>dưới 2 giây</b>!</p>
+      <b>Thực tế phũ phàng:</b> Mất trước <b>30 giây</b> hệ thống dò sức khỏe tự động (<b>DNS Health Check</b> — cứ <code>10 giây</code> ping 1 lần × phải chết đủ <code>3 lần liên tiếp</code> mới dám kết luận sập để chống lật kèo giả!) mới khẳng định bếp Quận 1 cháy thật; sau đó tổng đài nhà mạng <a class="ve-term" href="concepts/isp-stub-firewall.html#sec-isp" data-term="isp">ISP</a> không thể nhận lệnh xóa cache từ xa và còn tự ý giữ số cũ suốt <b>180–300 giây</b>; cộng thêm tờ giấy nhớ của <a class="ve-term" href="concepts/isp-stub-firewall.html#sec-stub" data-term="stub">Stub Resolver</a> trong điện thoại khách! Ngược lại, Cloudflare dùng <a class="ve-term" href="concepts/bgp-anycast.html#sec-anycast" data-term="anycast">BGP Anycast</a>: cả chi nhánh Sài Gòn lẫn Tokyo đeo chung <b>một biển số <code>104.16.0.1</code></b> — bếp Sài Gòn vừa tắt thở, cảnh sát giao thông ở ngã tư mạng (<a class="ve-term" href="concepts/bgp-anycast.html#sec-bgp" data-term="bgp">BGP</a>) lập tức gạt rào bẻ làn xe sang Tokyo trong <b>dưới 2 giây</b>!</p>
     </div>
 
     <div class="vkey-box">
@@ -726,6 +726,27 @@ summary { cursor: pointer; font: 500 var(--t-label) var(--font-mono); margin-bot
       </div>
       <figcaption><span class="fig-n">Fig. 3</span>Mô hình minh họa (illustrative): Hãy kéo thanh số 2 (TTL của bạn) xuống 5s trong khi thanh số 3 (Nhà mạng ISP ép nhớ) đang ở 120s — thanh màu đỏ gần như không hề ngắn lại!</figcaption>
     </figure>
+
+    <div class="story-banner">
+      <span class="chip warn">Giải phẫu 2 thắc mắc gốc rễ: "Máy đo 30 giây" là ai &amp; Sao Sổ gốc không bắn lệnh bắt ISP xóa Cache ngay khi cháy?</span>
+      <p><b>1. Tại sao "máy đo" (DNS Health Check của AWS Route 53 / Cloudflare) mất tới 30 giây chứ không phải 0.2 giây?</b><br>
+      Không phải do đường truyền mạng xa bị trễ (ping nửa vòng Trái Đất chỉ mất ~0.15 giây), mà do công thức chống báo giả <b><code>Chu kỳ đo (10s) × Ngưỡng chết liên tiếp (3 lần) = 30 giây</code></b>! Nếu vừa rớt 1 gói tin lẻ trong 0.2 giây (do mạng nấc cục nhẹ) mà đã vội vàng bẻ 1 triệu khách sang Quận 3, rồi 1 giây sau Quận 1 sống lại lại bẻ ngược về Quận 1, luồng khách sẽ đập qua đập lại điên loạn (gọi là <b>Flapping</b>) làm sập dây chuyền cả 2 chi nhánh!<br><br>
+      <b>2. Tại sao khi biết chắc Quận 1 cháy, Sổ gốc không gửi tin nhắn bắt nhà mạng ISP xóa Cache (Invalidate Cache) ngay lập tức?</b><br>
+      • <b>Kiến trúc PULL 1 chiều từ năm 1983 (Phát tờ rơi xong quên luôn):</b> Giao thức DNS chạy trên UDP không giữ kết nối và không có cơ chế đăng ký theo dõi (Pub/Sub). Hàng trăm ngàn tổng đài ISP và hàng triệu cục Router Wi-Fi trên 200 quốc gia ghé qua lấy IP rồi đi — Sổ gốc không hề lưu danh bạ ai đang giữ tờ rơi cũ, và chuẩn DNS cũng <b>không có bất kỳ lệnh Push Invalidate nào</b>.<br>
+      • <b>Chốt bảo mật chống đầu độc (DNS Cache Poisoning):</b> Nếu ISP mở cửa nhận gói tin lạ từ ngoài xúi <i>"Xóa cache đi đổi sang IP mới này!"</i>, hacker sẽ giả mạo bắn tin xóa sạch cache tên miền ngân hàng toàn quốc trong 5 giây! Vì vậy ISP chỉ tin câu trả lời khi <b>chính nó hết hạn TTL và chủ động đi hỏi trước</b>.<br>
+      • <b>Chiêu tiết kiệm tiền túi của nhà mạng (<code>min-cache-ttl</code>):</b> Nhiều ISP cố tình ép mọi TTL dưới 5 phút thành <code>180s–300s</code> để máy chủ DNS của họ đỡ tốn CPU và băng thông quốc tế đi hỏi lại!</p>
+    </div>
+
+    <div class="interview-box">
+      <span class="chip info">Phản biện ngược cực hay: BGP Anycast thần thánh vậy thì có Trade-off gì không? Sao không "khai tử" luôn DNS?</span>
+      <h3>Tại sao cả Internet vẫn bắt buộc phải dùng CẢ HAI (DNS làm danh bạ + BGP làm cảnh sát dẫn đường)?</h3>
+      <ul>
+        <li><b>Tại sao không thể khai tử DNS?</b> Vì <b>BGP hoàn toàn mù chữ cái!</b> Router BGP chỉ biết lái gói tin theo dãy số IP (<code>104.16.0.1</code>), còn con người chỉ nhớ tên chữ (<code>trasuangon.vn</code>). Dù bạn dùng Cloudflare BGP Anycast, bước đầu tiên máy khách <b>vẫn phải gọi DNS</b> để dịch chữ <code>trasuangon.vn</code> ra con số Anycast <code>104.16.0.1</code> (chưa kể DNS còn giữ địa chỉ hòm thư Email <code>MX</code>, chữ ký chống spam <code>TXT/DKIM</code>...).</li>
+        <li><b>Trade-off 1 — Rào cản tiền bạc &amp; quy mô cực gắt (Cần khối 256 IP <code>/24</code> + Số hiệu mạng ASN):</b> Cài DNS chỉ tốn vài đô một năm. Còn muốn tự phát sóng BGP Anycast ra toàn cầu, bạn phải đăng ký số hiệu mạng riêng (ASN), sở hữu nguyên một dải tối thiểu <b>256 địa chỉ IPv4 liên tiếp (<code>/24</code> — giá hàng chục ngàn USD)</b> vì Router quốc tế từ chối nhận bảng tin BGP lẻ 1 IP để chống tràn bộ nhớ định tuyến toàn cầu, và phải thuê hạ tầng ở nhiều châu lục. Công ty vừa và nhỏ bắt buộc phải đi thuê lại qua mặt tiền của Cloudflare / AWS Global Accelerator!</li>
+        <li><b>Trade-off 2 — Rủi ro đứt ngang kết nối TCP đang chạy dở (Mid-Connection TCP Reset):</b> BGP lái từng gói tin lẻ mà không hiểu phiên kết nối TCP. Nếu bạn đang tải dở file lớn từ <b>Trạm Sài Gòn</b> mà cáp mạng rung rinh khiến BGP đổi ý lái gói tin tiếp theo sang <b>Trạm Tokyo</b> (cùng mang IP <code>104.16.0.1</code>), Trạm Tokyo chưa từng bắt tay TCP với máy bạn nên sẽ bắn trả cờ <code>TCP RST</code> làm đứt phăng kết nối!</li>
+        <li><b>Trade-off 3 — Đi đường vòng vì hợp đồng nhà mạng (ISP Peering Tromboning) &amp; Database gốc vẫn ở 1 chỗ:</b> BGP không đo khoảng cách bằng thước km trên Google Maps mà chọn đường theo hợp đồng kinh tế giữa các nhà mạng — đôi khi khách ngồi ở Hà Nội nhưng gói tin bị nhà mạng đẩy vòng sang Hồng Kông! Và Anycast chỉ đưa khách tới <b>cửa trạm biên (Stateless Edge)</b> nhanh nhất, còn nếu cần ghi tiền vào Database chính đặt ở Singapore thì trạm biên vẫn phải gọi ngược về Singapore.</li>
+      </ul>
+    </div>
   </section>
 
   <section id="t2">

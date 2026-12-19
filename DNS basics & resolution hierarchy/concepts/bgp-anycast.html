@@ -442,6 +442,16 @@ summary { cursor: pointer; font: 500 var(--t-label) var(--font-mono); margin-bot
       </div>
       <figcaption><span class="fig-n">Fig. 1</span>Với BGP Anycast, địa chỉ đích trên gói tin không hề thay đổi (vẫn là 104.16.0.1), nên mọi bộ nhớ đệm DNS cũ trên máy khách đều không gây hại.</figcaption>
     </figure>
+
+    <div class="story-banner">
+      <span class="chip warn">Nếu BGP Anycast xịn vậy thì nó có điểm yếu (Trade-off) gì? Sao không "khai tử" luôn DNS?</span>
+      <p><b>• Tại sao không thể khai tử DNS?</b> Vì Router BGP chỉ biết đọc con số IP (<code>104.16.0.1</code>), hoàn toàn <b>mù chữ cái</b> (<code>trasuangon.vn</code>)! Trước khi BGP lái được xe của bạn, điện thoại vẫn bắt buộc phải hỏi DNS để đổi tên chữ ra con số Anycast đó (ngoài ra DNS còn lo định tuyến Email <code>MX</code>, chữ ký bảo mật <code>TXT</code>...).<br>
+      <b>• 4 Cái giá đắt đỏ (Trade-offs) của BGP Anycast:</b><br>
+      1. <b>Đắt &amp; Phức tạp gấp bội:</b> Phải có số hiệu mạng ASN riêng và sở hữu nguyên lô tối thiểu <b>256 IPv4 liên tiếp (<code>/24</code>)</b> mới được các nhà mạng quốc tế nhận bảng định tuyến (nên đa số công ty không tự làm được mà phải thuê Cloudflare / AWS Global Accelerator).<br>
+      2. <b>Dễ đứt kết nối TCP đang tải dở:</b> Nếu mạng chập chờn làm BGP bẻ gói tin thứ 10 của cùng 1 phiên tải file từ Sài Gòn nhảy sang Singapore, máy chủ Singapore chưa có thông tin bắt tay TCP cũ sẽ bắn <code>TCP RST</code> ngắt kết nối.<br>
+      3. <b>Đi vòng theo hợp đồng nhà mạng (Tromboning):</b> BGP chọn đường theo thỏa thuận kinh tế giữa các ISP chứ không đo khoảng cách địa lý thực tế, nên đôi khi khách ở Việt Nam vẫn bị lái vòng qua Hồng Kông.<br>
+      4. <b>Chỉ hợp cho tầng đón khách không trạng thái (Stateless Edge):</b> Dữ liệu gốc (Primary Database) vẫn nằm cố định ở 1 vùng chứ không thể nhân bản ghi tự do ở cả 300 trạm cùng lúc!</p>
+    </div>
   </section>
 </main>
 <script src="../assets/glossary.js"></script>
