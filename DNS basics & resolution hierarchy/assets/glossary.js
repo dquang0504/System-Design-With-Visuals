@@ -126,12 +126,40 @@
       tech: "Cơ chế DNS riêng tự động trong mạng VPN hiện đại (như Tailscale MagicDNS *.ts.net hoặc Private Zone *.internal) giúp gọi tên máy nội bộ an toàn mà không sợ đụng độ DNS công cộng.",
       page: "concepts/split-horizon-vpc.html#sec-magic"
     },
+    "public-internal-dns": {
+      cat: "Mạng nội bộ · Trang phụ 5",
+      title: "Bẫy tiện tay Public DNS cho IP nội bộ (10.x.x.x)",
+      analogy: "Vì nghĩ 'cửa kho khóa rồi ai vào được mà sợ', kỹ sư lười dán luôn số phòng nội bộ lên danh bạ ngoài phố để khỏi dựng tổng đài riêng và dễ xin ổ khóa xanh HTTPS.",
+      tech: "Trỏ bản ghi A công cộng vào Private IP tốn 10 giây, dễ lấy chứng chỉ Let's Encrypt và không lo lỗi VPN laptop, nhưng phơi bày sơ đồ mạng nội bộ tiếp tay cho tấn công SSRF.",
+      page: "concepts/split-horizon-vpc.html#sec-why-public"
+    },
     "tcp-pool": {
       cat: "Kết nối & K8s · Trang phụ 6",
       title: "TCP Keep-Alive & Connection Pool (Ống dẫn đơn gắn sẵn)",
       analogy: "Thay vì mỗi lần chuyển 1 tờ hóa đơn lại phải mở khóa cửa, chào hỏi rồi đóng cửa (rất tốn thời gian), quầy thu ngân lắp sẵn một đường ống nhựa thông thẳng vào bếp để bắn vạn tờ đơn liên tục!",
       tech: "Kỹ thuật giữ kết nối mạng mở sẵn để tái sử dụng cho hàng nghìn request HTTP/gRPC tiếp theo. Nhược điểm: đang dùng ống cũ thì ứng dụng không cần tra cứu lại DNS nữa.",
       page: "concepts/tcp-pool-k8s-pod.html#sec-pool"
+    },
+    "tcp-4tuple": {
+      cat: "Kết nối & K8s · Trang phụ 6",
+      title: "Ống TCP 4-Tuple (Vì sao ống mở sẵn bị 'mù' DNS mới?)",
+      analogy: "Giống cuộc điện thoại đang áp vào tai không cúp máy: bạn chỉ nhìn danh bạ đúng 1 giây trước khi bấm gọi; nối máy xong thì danh bạ trên tường có thêm số mới cuộc gọi cũng không tự nhảy sang tai người khác!",
+      tech: "Sau net.Dial(), socket trong nhân OS chỉ hàn cứng 4 con số (IP nguồn, Port nguồn, IP đích, Port đích) và xóa sạch tên miền chữ. Với HTTP/2 & gRPC, 1 ống duy nhất gánh hàng nghìn request nên không bao giờ tự tra lại DNS.",
+      page: "concepts/tcp-pool-k8s-pod.html#sec-why-blind"
+    },
+    "max-conn-age": {
+      cat: "Kết nối & K8s · Trang phụ 6",
+      title: "MaxConnectionAge + Jitter (Hẹn giờ thay ống êm ái)",
+      analogy: "Không đập sập cả dàn ống cùng lúc, mà hẹn giờ mỗi ống làm việc ~30–120 giây (lệch nhau ±10%) thì báo hết ca, chạy nốt đơn đang dở rồi mở ống mới để đọc lại DNS!",
+      tech: "Server gửi tín hiệu HTTP/2 GOAWAY (hoặc Connection: close) khi ống hết hạn tuổi thọ, buộc Go Client mở kết nối mới (kích hoạt tra cứu lại DNS) mà không làm rớt request đang bay.",
+      page: "concepts/tcp-pool-k8s-pod.html#sec-max-age"
+    },
+    "grpc-round-robin": {
+      cat: "Kết nối & K8s · Trang phụ 6",
+      title: "gRPC Re-resolver / Service Mesh Watch (Giữ ống cũ, mở thêm ống mới)",
+      analogy: "Nuôi một lính gác ngầm canh danh bạ: khi bật thêm Máy 3, Máy 4 thì GIỮ NGUYÊN 2 ống đang chảy ngon vào Máy 1, 2 và chủ động cắm THÊM 2 ống mới sang Máy 3, 4!",
+      tech: "Dùng gRPC dns:/// + round_robin (định kỳ đọc lại DNS ở nền) hoặc Envoy/Linkerd (nhận sự kiện PUSH trực tiếp từ K8s API) để mở thêm kết nối tới Pod mới mà không cần đóng ống cũ.",
+      page: "concepts/tcp-pool-k8s-pod.html#sec-watcher"
     },
     "go-microservice": {
       cat: "Kết nối & K8s · Trang phụ 6",

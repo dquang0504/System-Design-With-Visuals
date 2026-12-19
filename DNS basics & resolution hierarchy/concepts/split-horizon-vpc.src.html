@@ -109,6 +109,20 @@
     </div>
     <figcaption><span class="fig-n"></span>Đặt tên miền nội bộ bằng một hậu tố riêng biệt vừa bảo mật tuyệt đối sơ đồ mạng, vừa tiết kiệm hàng chục giờ sửa lỗi VPN.</figcaption>
   </figure>
+
+  <section id="sec-why-public">
+    <div class="sec-head">
+      <p class="ve-label caps">Giải đáp thắc mắc rất thực tế</p>
+      <h2>Mắc mớ gì ngoài đời nhiều kỹ sư lại đem số phòng nội bộ <code>10.24.3.15</code> dán ra sổ Public DNS ngoài phố thay vì cất sâu trong server?</h2>
+    </div>
+    <div class="story-banner">
+      <span class="chip warn">4 lý do khiến "giấu sổ sâu vào trong bếp" không hề miễn phí công sức</span>
+      <p><b>1. Tâm lý chủ quan "Biết số phòng nhưng cửa kho khóa rồi, sợ gì!":</b> Dải IP nội bộ <code>10.x.x.x</code> không thể đi thẳng từ ngoài Internet vào được, nên nhiều nhóm lười tận dụng luôn bảng điều khiển Cloudflare công cộng có sẵn của công ty, gõ thêm 1 dòng mất <b>10 giây, tốn $0</b>. Họ quên mất rằng hacker quét danh bạ sẽ vẽ sạch bản đồ tên máy chủ nhạy cảm (<code>billing-grpc</code>, <code>vault-db</code>) để làm bàn đạp cho tấn công giả mạo nội bộ (<b>SSRF</b>)!<br>
+      <b>2. Cơn đau đầu khi xin "ổ khóa xanh HTTPS" miễn phí (Let's Encrypt):</b> Nếu cất kín tên miền sâu trong mạng nội bộ, máy chủ kiểm duyệt của Let's Encrypt ở ngoài Internet không gõ cửa kiểm tra theo cách thường được — buộc đội hạ tầng phải cấu hình xác thực DNS API hoặc tự nuôi một hệ thống cấp phát chứng chỉ riêng (<b>Internal Private CA</b>).<br>
+      <b>3. Laptop nhân viên làm việc ở nhà (WFH qua VPN) dễ bị loạn sổ:</b> Các server nằm cố định trong bếp thì dễ, nhưng laptop nhân viên vừa muốn gọi <code>tinhtien</code> trong bếp qua VPN, vừa muốn mở YouTube/Google ngoài phố (thậm chí trình duyệt Chrome tự bật DoH vòng qua hệ điều hành!). Muốn máy không báo lỗi <i>"Không tìm thấy trang"</i>, phải cài bộ chia luồng DNS (Split-DNS / Tailscale MagicDNS) lên từng thiết bị.<br>
+      <b>4. Không thể nhét cứng vào file tĩnh <code>/etc/hosts</code> sâu trong từng server:</b> Thời điện toán đám mây, 20 dịch vụ Go tự đẻ thêm và xóa bớt máy chủ theo giờ cao điểm làm con số <code>10.24.x.y</code> đổi liên tục mỗi ngày — bắt buộc phải duy trì một <b>tổng đài DNS động riêng ở sâu trong mạng nội bộ</b> (như AWS Private Hosted Zone, CoreDNS hoặc MagicDNS)!</p>
+    </div>
+  </section>
 </main>
 <script src="../assets/glossary.js"></script>
 </body>

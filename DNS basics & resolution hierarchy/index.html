@@ -942,6 +942,11 @@ summary { cursor: pointer; font: 500 var(--t-label) var(--font-mono); margin-bot
       </div>
       <figcaption><span class="fig-n">Fig. 5</span>Tách riêng tên miền nội bộ giúp cả người mới lẫn kỹ sư trực hệ thống nhìn vào tên là biết ngay lưu lượng đó đi trong bếp hay đi ra ngoài phố.</figcaption>
     </figure>
+
+    <div class="story-banner">
+      <span class="chip warn">Góc cấn dễ gặp: Mắc mớ gì người ta lại đem số nội bộ dán ra ngoài phố thay vì cất sâu trong server?</span>
+      <p>Nhiều công ty sập <a class="ve-term" href="concepts/split-horizon-vpc.html#sec-why-public" data-term="public-internal-dns">Bẫy tiện tay Public DNS</a> vì 3 cái lợi trước mắt: <b>(1)</b> Nghĩ chủ quan <i>"IP <code>10.x.x.x</code> khóa tường lửa rồi, lộ số cũng chẳng ai vào được"</i> nên gõ luôn lên Cloudflare công cộng trong 10 giây (quên mất nguy cơ vẽ đường cho tấn công giả mạo SSRF!); <b>(2)</b> Xin chứng chỉ ổ khóa HTTPS miễn phí (Let's Encrypt) dễ ợt không cần tự nuôi trạm cấp chứng chỉ riêng; và <b>(3)</b> Khỏi lo cấu hình chia luồng DNS phức tạp cho laptop nhân viên làm việc từ xa qua VPN. <i>(Rê chuột hoặc bấm vào từ khóa gạch chấm bi để xem phân tích cặn kẽ ở Trang phụ 5!)</i></p>
+    </div>
   </section>
 
   <section id="t4">
@@ -1060,6 +1065,12 @@ summary { cursor: pointer; font: 500 var(--t-label) var(--font-mono); margin-bot
       </div>
       <figcaption><span class="fig-n">Fig. 7</span>Mô hình minh họa (illustrative): Bấm chuyển qua lại giữa nút 1, nút 2 và nút 3 để thấy rõ sự đánh đổi giữa Độ cân bằng tải và Tốc độ phản hồi.</figcaption>
     </figure>
+
+    <div class="story-banner">
+      <span class="chip info">Tóm gọn cơ chế sâu: Vì sao ống cũ "mù" với DNS mới, và có phải đập sập cả Pool khi thêm Pod không?</span>
+      <p>• <b>Tại sao ống đang mở không tự thấy DNS mới?</b> Vì ngay sau bước bấm gọi, hệ điều hành hàn cứng <a class="ve-term" href="concepts/tcp-pool-k8s-pod.html#sec-why-blind" data-term="tcp-4tuple">Ống TCP 4-Tuple</a> chỉ lưu con số IP đích (<code>10.0.0.1</code>), xóa sạch tên chữ, còn DNS chuẩn cũng không có cơ chế bắn tín hiệu Invalidate vào Pool.<br>
+      • <b>Không cần đập bỏ đồng loạt cả Pool! Có 2 cách cập nhật thông minh ngoài đời:</b> <b>(1)</b> Cài hẹn giờ <a class="ve-term" href="concepts/tcp-pool-k8s-pod.html#sec-max-age" data-term="max-conn-age">MaxConnectionAge + Jitter</a> để từng ống hết ca tự rút êm ái và mở ống mới đọc lại DNS; hoặc <b>(2)</b> Bật bộ canh ngầm <a class="ve-term" href="concepts/tcp-pool-k8s-pod.html#sec-watcher" data-term="grpc-round-robin">gRPC Re-resolver / Service Mesh Watch</a> để <b>giữ nguyên các ống cũ còn sống khỏe và chỉ chủ động cắm thêm ống mới</b> sang Pod vừa sinh ra! <i>(Bấm vào từng thuật ngữ để xem sơ đồ mổ xẻ chi tiết ở Trang phụ 6!)</i></p>
+    </div>
   </section>
 
   <section id="t5">

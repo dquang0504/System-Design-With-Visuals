@@ -123,6 +123,76 @@
     </div>
     <figcaption><span class="fig-n"></span>Đây là lỗi kinh điển nhất khi chạy dịch vụ Go trên Kubernetes: giảm TTL của DNS xuống 1 giây cũng vô tác dụng nếu ống kết nối TCP không bao giờ được làm mới.</figcaption>
   </figure>
+
+  <section id="sec-why-blind">
+    <div class="sec-head">
+      <p class="ve-label caps">Giải phẫu tận gốc</p>
+      <h2>1. Tại sao ống TCP đã mở sẵn trong Pool lại "mù hoàn toàn" với DNS mới?</h2>
+    </div>
+    <div class="story-banner">
+      <span class="chip risk">Cuộc điện thoại đang áp vào tai không bao giờ tự liếc lại cuốn Danh bạ trên tường!</span>
+      <p>• <b>Bên trong ống TCP không còn lưu tên chữ:</b> Go chỉ gọi DNS đúng 1 tích tắc trước lệnh <code>net.Dial()</code> để đổi chữ <code>may-pha-che</code> ra số <code>10.0.0.1</code>. Ngay khi bắt tay TCP xong, nhân hệ điều hành đúc cứng một đường ống vật lý gọi là <b>4-Tuple</b> chỉ chứa 4 con số <code>(IP_Go, Port_Go) &lt;══&gt; (10.0.0.1, 8080)</code> — cái tên chữ bị vứt bỏ hoàn toàn!<br>
+      • <b>HTTP/2 &amp; gRPC nhét cả nghìn đơn chung vào 1 ống duy nhất:</b> Chừng nào Máy 1 chưa sập (ống chưa đứt) và dòng đơn vẫn chảy đều, Pool thấy ống vẫn khỏe nên cứ tống 100% đơn vào đó mà không có bất kỳ sự kiện Push nào từ DNS báo rằng <i>"Trên tường vừa viết thêm Máy 2, Máy 3 kìa!"</i>.</p>
+    </div>
+  </section>
+
+  <section id="sec-max-age">
+    <div class="sec-head">
+      <p class="ve-label caps">Hai cơ chế cập nhật Pool ngoài đời thực</p>
+      <h2>2. Có bắt buộc phải đập sập cả Pool mỗi khi thêm Pod mới không?</h2>
+    </div>
+
+    <div class="story-banner" id="sec-watcher">
+      <span class="chip ok">Không cần đập đồng loạt! Chọn 1 trong 2 cơ chế êm ái chuẩn Production dưới đây</span>
+      <p>• <b>Cách A — Hẹn giờ thay ca từng ống (<code>MaxConnectionAge + Jitter</code>):</b> Server gắn đồng hồ tuổi thọ cho mỗi ống (ví dụ <code>60 giây ± 6 giây ngẫu nhiên</code>). Hết ca, Server gửi tín hiệu lịch sự <code>HTTP/2 GOAWAY</code> bảo ống làm nốt đơn đang dở rồi đóng lại. Go mở ống mới thay thế → buộc phải tra lại DNS → bắt được ngay Pod mới mà không rớt đơn nào!<br>
+      • <b>Cách B — Nuôi lính gác giữ nguyên ống cũ, chỉ CẮM THÊM ống mới (<code>gRPC Re-resolver</code> / <code>Service Mesh Watch</code>):</b> Với gRPC bật <code>dns:///may-pha-che:9000</code> + <code>round_robin</code> (định kỳ đọc lại DNS ở nền) hoặc dùng Sidecar Proxy như <b>Envoy / Linkerd</b> (nhận tin <b>PUSH tức thì</b> từ bộ não Kubernetes API ngay giây Pod mới bật xanh): hệ thống <b>GIỮ NGUYÊN ống cũ đang chạy ngon ở Máy 1</b>, đồng thời <b>chủ động mở THÊM ống mới nối sang Máy 2, Máy 3</b> rồi chia đều đơn xoay vòng!</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-pool-strategies">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 250" role="img" aria-label="So sánh trực quan cơ chế xoay vòng ống MaxConnectionAge với cơ chế giữ ống cũ mở thêm ống mới của gRPC Watcher và Service Mesh">
+          <rect class="ve-bnd" x="20" y="16" width="435" height="218" rx="6"/>
+          <text class="ve-bnd-t" x="36" y="40">CÁCH A · MAXCONNECTIONAGE + JITTER</text>
+
+          <rect class="ve-bnd" x="485" y="16" width="435" height="218" rx="6"/>
+          <text class="ve-bnd-t" x="501" y="40">CÁCH B · GRPC WATCHER / SERVICE MESH</text>
+
+          <g class="ve-n" data-s="0 1 2">
+            <rect class="sh" x="42" y="58" width="390" height="72" rx="6"/>
+            <text x="237" y="88">Hết ~60s (±10%) → Gửi cờ GOAWAY</text>
+            <text class="sub" x="237" y="114">Xử lý nốt đơn đang bay rồi đóng ống êm</text>
+          </g>
+          <g class="ve-n" data-s="0 2">
+            <rect class="sh" x="42" y="144" width="390" height="72" rx="6"/>
+            <text x="237" y="174">Mở ống mới → Tự động đọc lại DNS!</text>
+            <text class="sub" x="237" y="200">✓ Rất dễ bật cho cả HTTP/1.1 lẫn HTTP/2</text>
+          </g>
+
+          <g class="ve-n is-key" data-s="0 1 2">
+            <rect class="sh" x="508" y="58" width="390" height="72" rx="6"/>
+            <text x="703" y="88">Lính gác nền thấy thêm IP Pod 2, Pod 3</text>
+            <text class="sub" x="703" y="114">✓ GIỮ NGUYÊN ống Pod 1 (0 tốn bắt tay lại!)</text>
+          </g>
+          <g class="ve-n is-key" data-s="0 2">
+            <rect class="sh" x="508" y="144" width="390" height="72" rx="6"/>
+            <text x="703" y="174">Chủ động cắm THÊM ống sang Pod 2 &amp; 3</text>
+            <text class="sub" x="703" y="200">✓ Chia tải đều tức thì, Pod tắt mới rút ống</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/2">Khác biệt cốt lõi: Cách A (bên trái) dựa vào hạn tuổi thọ của từng ống để ép mở lại kết nối mới; còn Cách B (bên phải) tách riêng một bộ theo dõi danh sách địa chỉ sống ở nền mà không cần giết ống đang khỏe mạnh!</li>
+          <li data-n="2/2">Khi nào dùng cách nào: Với REST/HTTP thông thường qua K8s Service hoặc Load Balancer nội bộ, MaxConnectionAge + Jitter là đủ gọn nhẹ; còn với gRPC hiệu năng cao gọi trực tiếp Pod (Headless Service), bật round_robin Watcher hoặc Linkerd/Envoy PUSH Watch là chuẩn mực vàng!</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước cơ chế Pool">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Nhờ hai cơ chế này, bạn không bao giờ phải tắt Keep-Alive hay đập sập toàn bộ Connection Pool mỗi lần Kubernetes tự động tăng giảm số Pod.</figcaption>
+    </figure>
+  </section>
 </main>
 <script src="../assets/glossary.js"></script>
 </body>
