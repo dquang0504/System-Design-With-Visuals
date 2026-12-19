@@ -74,6 +74,110 @@
     • <b><a class="ve-term" href="udp53-doh-dot-dnssec.html#sec-dnssec" data-term="dnssec">DNSSEC</a>:</b> Không che giấu chữ trên giấy, mà là <b>con dấu sáp mật mã</b> của chính chủ ngân hàng đóng lên tờ kết quả để không một ai (kể cả nhân viên bưu điện) tráo được số nhà giả!</p>
   </div>
 
+  <section id="sec-udp-vs-tcp">
+    <div class="sec-head">
+      <p class="ve-label caps">Giải phẫu nền tảng 1 · UDP vs TCP trong DNS</p>
+      <h2>Tại sao 40 năm nay DNS mặc định gửi bằng UDP chứ không dùng TCP ngay từ đầu?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip warn">Đúng như bạn nghĩ: Bắt tay 3 bước của TCP làm chậm gấp đôi/gấp ba và ngốn RAM tổng đài!</span>
+      <p>• <b>UDP là "Hỏi 1 câu — Đáp 1 câu" (1 vòng đi-về = <code>1 RTT</code> ~10 ms):</b> Máy bạn ném thẳng 1 gói UDP chứa câu hỏi đi, tổng đài tra bảng ném trả 1 gói UDP chứa IP rồi <b>quên luôn không tốn 1 byte RAM nào</b> để nhớ phiên nói chuyện. Nhờ vậy 1 máy chủ DNS mới gánh nổi hàng triệu người hỏi mỗi giây! <i>(DNS truyền thống chỉ nhảy sang cửa dự phòng <code>TCP/53</code> khi tờ kết quả quá dài không nhét vừa 1 gói UDP — ví dụ khi đính kèm chữ ký DNSSEC to đùng)</i>.<br>
+      • <b>TCP + Khóa TLS (như DoT / DoH) mất tới <code>3 RTT</code> ở lần mở đầu tiên:</b> Vòng 1 bắt tay TCP 3 bước (<code>SYN → SYN-ACK → ACK</code>) + Vòng 2 trao đổi chìa khóa mật mã TLS + Vòng 3 mới thực sự gửi câu hỏi DNS (~35–42 ms)! Để bù lại độ trễ này, trình duyệt phải <b>giữ ống TCP mở sẵn (Keep-Alive)</b> để các câu hỏi tiếp theo chỉ còn tốn ~11 ms.</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-rtt-compare">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 235" role="img" aria-label="Đối chiếu 1 vòng đi về 10ms của UDP/53 với 3 vòng đi về gồm bắt tay TCP, bắt tay TLS và hỏi DNS của DoT/DoH">
+          <rect class="ve-bnd" x="20" y="16" width="435" height="202" rx="6"/>
+          <text class="ve-bnd-t" x="36" y="40">UDP/53 TRUYỀN THỐNG · CHỈ 1 VÒNG (1 RTT)</text>
+
+          <rect class="ve-bnd" x="485" y="16" width="435" height="202" rx="6"/>
+          <text class="ve-bnd-t" x="501" y="40">DOT / DOH MỞ MỚI · MẤT 3 VÒNG (3 RTT)</text>
+
+          <g class="ve-n is-key" data-s="0 1 2">
+            <rect class="sh" x="42" y="58" width="390" height="66" rx="6"/>
+            <text x="237" y="86">Vòng 1: Hỏi luôn + Nhận IP (~10 ms)</text>
+            <text class="sub" x="237" y="110">✓ 0 bắt tay · Tốn 0 byte RAM giữ phiên</text>
+          </g>
+          <g class="ve-n" data-s="0 2">
+            <rect class="sh" x="42" y="136" width="390" height="66" rx="6"/>
+            <text x="237" y="164">Khi nào mới mượn TCP/53?</text>
+            <text class="sub" x="237" y="188">Chỉ khi gói quá dài (&gt; 512–1232 byte)</text>
+          </g>
+
+          <g class="ve-n" data-s="0 1 2">
+            <rect class="sh" x="508" y="58" width="390" height="66" rx="6"/>
+            <text x="703" y="86">Vòng 1: Bắt tay TCP + Vòng 2: Khóa TLS</text>
+            <text class="sub" x="703" y="110">Mất ~25 ms chào hỏi trước khi mở lời!</text>
+          </g>
+          <g class="ve-n is-key" data-s="0 2">
+            <rect class="sh" x="508" y="136" width="390" height="66" rx="6"/>
+            <text x="703" y="164">Vòng 3: Hỏi DNS (~38 ms) → Giữ ấm ống!</text>
+            <text class="sub" x="703" y="188">✓ Dùng lại ống ấm cho câu sau (~11 ms)</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/2">Sự đánh đổi tốc độ lấy bảo mật: UDP bỏ qua toàn bộ thủ tục bắt tay nên nhanh vô địch cho các mẩu tin siêu nhỏ như DNS, nhưng chính vì không bắt tay xác nhận nên hacker cực dễ bắn gói UDP giả mạo chen ngang!</li>
+          <li data-n="2/2">Cách DoT và DoH khắc phục nhược điểm chậm của TCP: Chấp nhận tốn 3 vòng ở câu hỏi đầu tiên để dựng đường hầm khóa kín, sau đó giữ ống TCP/HTTP2 sống lâu để hàng trăm câu hỏi tiếp theo chảy qua trong 1 vòng duy nhất.</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước so sánh UDP TCP">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Đây chính là vế <i>"Security vs Latency"</i> trong đề bài T5: bảo mật cao hơn luôn đi kèm chi phí bắt tay ban đầu và tài nguyên duy trì kết nối.</figcaption>
+    </figure>
+  </section>
+
+  <section id="sec-ports">
+    <div class="sec-head">
+      <p class="ve-label caps">Giải phẫu nền tảng 2 · Con số sau dấu gạch chéo "/"</p>
+      <h2>Cái <code>/53</code> là gì, và ngoài <code>/53</code> còn những số <code>/...</code> quen thuộc nào nữa?</h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip info">IP là địa chỉ "Tòa nhà", còn con số sau dấu "/" là "Số hiệu ô cửa giao dịch" (Port 1 → 65535)</span>
+      <p>Một máy chủ chỉ có 1 địa chỉ IP nhưng chạy hàng chục dịch vụ cùng lúc. Để gói tin không đi nhầm phòng, hệ điều hành đánh số <b>65.535 ô cửa (Port)</b>. Cách viết <code>UDP/53</code> đọc là: <i>"Chở bằng xe UDP, đút vào ô cửa số 53"</i>.</p>
+    </div>
+
+    <div class="ve-table">
+      <table>
+        <thead>
+          <tr>
+            <th>Ký hiệu Cổng</th>
+            <th>Chuyên chở dịch vụ gì?</th>
+            <th>Bác bảo vệ Firewall công ty làm gì ở cửa này?</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><b><code>/53</code></b> (<code>UDP/53</code>, <code>TCP/53</code>)</td>
+            <td><b>DNS truyền thống</b> (không mã hóa)</td>
+            <td>Đọc rõ từng tên miền nhân viên hỏi để chặn virus / web đen ngay tại cửa.</td>
+          </tr>
+          <tr>
+            <td><b><code>/853</code></b> (<code>TCP/853</code>)</td>
+            <td><b>DoT</b> (DNS bọc khóa TLS đi cửa riêng)</td>
+            <td>Không đọc được ruột, nhưng thấy ai chui cửa <code>853</code> là biết đang hỏi DNS riêng → dễ chặn hoặc ép về DNS công ty!</td>
+          </tr>
+          <tr>
+            <td><b><code>/443</code></b> (<code>TCP/443</code>, <code>UDP/443</code>)</td>
+            <td><b>Mọi trang Web HTTPS</b> (Facebook, Google, Ngân hàng) + <b>DoH trà trộn vào đây!</b></td>
+            <td><b>Đau đầu nhất:</b> Không dám xây gạch bít cửa <code>/443</code> (vì bít là cả công ty mất mạng Web!), khiến DoH lọt lưới dễ dàng.</td>
+          </tr>
+          <tr>
+            <td><b><code>/80</code></b> · <b><code>/22</code></b> · <b><code>/25</code></b></td>
+            <td>Web HTTP thường (<code>/80</code>) · Điều khiển máy chủ SSH (<code>/22</code>) · Thư Email SMTP (<code>/25</code>)</td>
+            <td>Các ô cửa quốc tế cố định khác để bạn thấy mọi dịch vụ mạng đều có một con số <code>/...</code> riêng!</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
   <section id="sec-doh">
     <div class="sec-head">
       <p class="ve-label caps">Máy soi X-Quang tương tác</p>

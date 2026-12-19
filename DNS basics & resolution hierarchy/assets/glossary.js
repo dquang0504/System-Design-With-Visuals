@@ -177,10 +177,24 @@
     },
     "udp53": {
       cat: "Bảo mật DNS · Trang phụ 7",
-      title: "UDP/53 (Gửi bưu thiếp không phong bì qua cửa số 53)",
-      analogy: "Viết câu hỏi 'Số nhà ngân hàng ở đâu?' lên tấm bưu thiếp trần không dán kín rồi ném vèo qua ô cửa số 53: nhanh cực kỳ nhưng ai đi ngang cũng liếc đọc và tráo thẻ giả được!",
-      tech: "Cách truyền DNS cổ điển suốt 40 năm qua: dùng giao thức UDP không cần bắt tay ở cổng mạng 53, hoàn toàn không mã hóa nội dung.",
+      title: "UDP/53 (Gửi 1 gói UDP không bắt tay qua ô cửa số 53)",
+      analogy: "Viết câu hỏi lên tấm bưu thiếp trần rồi ném vèo qua ô cửa số 53: không cần gõ cửa bắt tay chào hỏi nên tốn đúng 1 vòng đi-về (~10 ms), nhưng ai ngồi chung Wi-Fi cũng liếc đọc và tráo thẻ giả được!",
+      tech: "99% DNS truyền thống dùng UDP ở Port 53 (chỉ tốn 1 RTT và 0 byte RAM giữ phiên trên Server; chỉ chuyển sang TCP/53 khi gói trả lời quá dài > 512–1232 byte).",
       page: "concepts/udp53-doh-dot-dnssec.html#sec-udp"
+    },
+    "tcp-handshake": {
+      cat: "Bảo mật DNS · Trang phụ 7",
+      title: "UDP (1 RTT) vs Bắt tay TCP 3 bước + TLS (3 RTT)",
+      analogy: "UDP là ném thẳng tờ giấy hỏi qua cửa sổ (1 nhịp). Còn TCP bắt phải 'Alo nghe rõ không? → Nghe rõ! → Oke bắt đầu nói nhé!' (mất đứt 1 nhịp bắt tay 3 bước), cộng thêm 1 nhịp trao chìa khóa TLS nữa mới được hỏi!",
+      tech: "Mở mới DoT/DoH trên TCP tốn 3 RTT (1 RTT TCP SYN/SYN-ACK/ACK + 1 RTT TLS 1.3 + 1 RTT DNS) và tốn RAM giữ kết nối, nên Client phải giữ ống Keep-Alive tái sử dụng nhiều lần.",
+      page: "concepts/udp53-doh-dot-dnssec.html#sec-udp-vs-tcp"
+    },
+    "net-port": {
+      cat: "Bảo mật DNS · Trang phụ 7",
+      title: "Ký hiệu /53, /853, /443 — Số cổng mạng (Network Port) là gì?",
+      analogy: "Nếu IP là địa chỉ 1 tòa nhà chung cư, thì con số sau dấu '/' là số hiệu ô cửa phòng ban (có 65.535 cửa): cửa /53 nhận DNS thường, cửa /853 nhận DNS bọc thép DoT, còn cửa /443 là cổng chính của mọi trang Web HTTPS!",
+      tech: "Port (1–65535) giúp hệ điều hành phân loại gói tin vào đúng ứng dụng. Firewall nhìn số Port để lọc: chặn /853 rất dễ, nhưng không dám chặn /443 vì sẽ cắt đứt toàn bộ trình duyệt Web.",
+      page: "concepts/udp53-doh-dot-dnssec.html#sec-ports"
     },
     "dot": {
       cat: "Bảo mật DNS · Trang phụ 7",
