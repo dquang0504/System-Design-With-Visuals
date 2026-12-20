@@ -87,10 +87,25 @@
 </head>
 <body>
 <div class="concept-topbar">
+  <a class="concept-back-btn" href="../index.html">← Tất cả Chuyên đề</a>
   <nav class="concept-nav-pills" aria-label="Các phần của bộ học liệu">
-    <a href="index.html" aria-current="page">Phần 1 · Nền tảng + Q1–Q3</a>
+    <a href="index.html" aria-current="page">Phần 1 · Q1–Q3</a>
     <a href="q4-q7.html">Phần 2 · Q4–Q7</a>
-    <a href="t1-t5.html">Phần 3 · Trade-off T1–T5</a>
+    <a href="t1-t5.html">Phần 3 · T1–T5</a>
+  </nav>
+  <nav class="concept-nav-pills" aria-label="Nhảy nhanh tới 12 câu hỏi">
+    <a href="#q1">Q1</a>
+    <a href="#q2">Q2</a>
+    <a href="#q3">Q3</a>
+    <a href="q4-q7.html#q4">Q4</a>
+    <a href="q4-q7.html#q5">Q5</a>
+    <a href="q4-q7.html#q6">Q6</a>
+    <a href="q4-q7.html#q7">Q7</a>
+    <a href="t1-t5.html#t1">T1</a>
+    <a href="t1-t5.html#t2">T2</a>
+    <a href="t1-t5.html#t3">T3</a>
+    <a href="t1-t5.html#t4">T4</a>
+    <a href="t1-t5.html#t5">T5</a>
   </nav>
 </div>
 <nav class="ve-toc" data-layout="side" aria-label="Mục lục Phần 1">
@@ -107,7 +122,7 @@
     <p class="eyebrow">System Design Visual Key · Go Runtime, Concurrency &amp; Production</p>
     <h1>Hiểu trọn 12 bài toán <span class="num">Go GMP</span> qua một hình ảnh duy nhất: <span class="num">Nhà hàng Bếp Go</span></h1>
     <p class="lead">Làm sao một dịch vụ Go phục vụ cùng lúc <b>100.000 kết nối</b> mà chỉ thuê đúng <b>8 luồng hệ điều hành</b>? Mọi thuật ngữ gạch chân chấm bi như <a class="ve-term" href="concepts/g-m-p.html#sec-g" data-term="goroutine">goroutine</a>, <a class="ve-term" href="concepts/g-m-p.html#sec-p" data-term="p-processor">P (Processor)</a> hay <a class="ve-term" href="concepts/netpoll-syscall.html#sec-netpoll" data-term="netpoll">netpoll</a> đều có <b>bong bóng giải nghĩa khi rê chuột</b> và <b>trang minh họa riêng khi bấm vào</b>.</p>
-    <p class="meta">3 Phần chính (Q1–Q3 · Q4–Q7 · Trade-off T1–T5) + 9 Trang phụ giải thích gốc rễ cho Newbie</p>
+    <p class="meta">3 Phần chính (Trọn bộ 7 Active Recall Q1–Q7 + 5 Trade-offs T1–T5) + 10 Trang phụ giải thích gốc rễ cho Newbie</p>
   </header>
 
   <div class="part-cards">
@@ -170,7 +185,7 @@
     <figcaption><span class="fig-n"></span>Hạt sáng đại diện cho các tờ phiếu G chảy qua Quầy bếp P để Đầu bếp M thực thi: có thể có 100.000 tờ phiếu G nhưng chỉ cần vài Quầy P và vài Đầu bếp M.</figcaption>
   </figure>
 
-  <h3>Kho 9 trang phụ giải thích gốc rễ từng khái niệm cho người mới</h3>
+  <h3>Kho 10 trang phụ giải thích gốc rễ từng khái niệm cho người mới</h3>
   <div class="concept-grid">
     <a class="concept-card" href="concepts/g-m-p.html?back=..%2Findex.html%23overview">
       <div class="concept-card-tag">Trang phụ 1</div>
@@ -217,6 +232,11 @@
       <div class="concept-card-title">Worker Pool, Semaphore &amp; Backpressure</div>
       <p class="concept-card-desc">Cách đặt băng chuyền giới hạn đầu bếp để hệ thống không nổ tung khi log đổ về ồ ạt.</p>
     </a>
+    <a class="concept-card" href="concepts/mcache-mutex.html?back=..%2Findex.html%23overview">
+      <div class="concept-card-tag">Trang phụ 10</div>
+      <div class="concept-card-title">mcache (Memory Cache) &amp; Sự thật về Mutex</div>
+      <p class="concept-card-desc">Phân biệt mcache nội bộ với Memcached, 3 tầng phát RAM 0 khóa và vì sao Goroutine không có Mutex riêng.</p>
+    </a>
   </div>
 
   <section id="q1">
@@ -227,8 +247,8 @@
 
     <div class="story-banner">
       <span class="chip info">Bài học xương máu từ thời Go 1.0 (Khi chưa có Quầy bếp P)</span>
-      <p>Ở phiên bản Go 1.0 đầu tiên, nhà hàng <b>chỉ có Phiếu <code>G</code> và Đầu bếp <code>M</code></b> cùng dùng chung <b>một Bảng đơn duy nhất treo giữa bếp có khóa ổ khóa (Mutex)</b>. Hậu quả: 16 anh đầu bếp nấu xong 1 món chỉ mất vài micro-giây, nhưng lại đứng xếp hàng chờ mở ổ khóa chung mất gấp đôi thời gian nấu! Chưa hết, mỗi anh đầu bếp còn phải ôm riêng một tủ dụng cụ cấp phát RAM (<code>mcache</code> ~vài MB) — khi 200 đầu bếp bị kẹt chờ đọc ổ cứng, 200 tủ dụng cụ nằm chết theo làm phình bộ nhớ.<br>
-      Năm 2012 (Go 1.1), kỹ sư Dmitry Vyukov giải cứu tất cả bằng cách tạo ra <a class="ve-term" href="concepts/g-m-p.html#sec-p" data-term="p-processor">Quầy bếp P</a>: gắn <a class="ve-term" href="concepts/run-queues.html#sec-local" data-term="local-queue">Khay đơn riêng (256 chỗ)</a>, <a class="ve-term" href="concepts/run-queues.html#sec-runnext" data-term="runnext">Ô đơn nóng runnext</a> và tủ RAM <code>mcache</code> vào <b>Quầy P</b> chứ không gắn vào người Đầu bếp <code>M</code> nữa!</p>
+      <p>Ở phiên bản Go 1.0 đầu tiên, nhà hàng <b>chỉ có Phiếu <code>G</code> và Đầu bếp <code>M</code></b> cùng dùng chung <a class="ve-term" href="concepts/mcache-mutex.html#sec-mutex-myth" data-term="sched-mutex">một Bảng đơn duy nhất treo giữa bếp có khóa ổ khóa (Mutex)</a>. Hậu quả: 16 anh đầu bếp nấu xong 1 món chỉ mất vài micro-giây, nhưng lại đứng xếp hàng chờ mở ổ khóa chung mất gấp đôi thời gian nấu! Chưa hết, mỗi anh đầu bếp còn phải ôm riêng một tủ dụng cụ cấp phát RAM (<a class="ve-term" href="concepts/mcache-mutex.html#sec-mcache" data-term="mcache">mcache</a> ~vài MB) — khi 200 đầu bếp bị kẹt chờ đọc ổ cứng, 200 tủ dụng cụ nằm chết theo làm phình bộ nhớ.<br>
+      Năm 2012 (Go 1.1), kỹ sư Dmitry Vyukov giải cứu tất cả bằng cách tạo ra <a class="ve-term" href="concepts/g-m-p.html#sec-p" data-term="p-processor">Quầy bếp P</a>: gắn <a class="ve-term" href="concepts/run-queues.html#sec-local" data-term="local-queue">Khay đơn riêng (256 chỗ)</a>, <a class="ve-term" href="concepts/run-queues.html#sec-runnext" data-term="runnext">Ô đơn nóng runnext</a> và tủ RAM <a class="ve-term" href="concepts/mcache-mutex.html#sec-mcache" data-term="mcache">mcache</a> vào <b>Quầy P</b> chứ không gắn vào người Đầu bếp <code>M</code> nữa!</p>
     </div>
 
     <div class="vkey-box">

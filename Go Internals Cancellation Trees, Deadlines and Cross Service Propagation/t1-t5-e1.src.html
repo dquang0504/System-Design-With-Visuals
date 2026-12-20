@@ -125,10 +125,26 @@
 </head>
 <body>
 <div class="concept-topbar">
+  <a class="concept-back-btn" href="../index.html">← Tất cả Chuyên đề</a>
   <nav class="concept-nav-pills" aria-label="Các phần của bộ học liệu">
-    <a href="index.html">Phần 1 · Nền tảng + Q1–Q3</a>
+    <a href="index.html">Phần 1 · Q1–Q3</a>
     <a href="q4-q7.html">Phần 2 · Q4–Q7</a>
-    <a href="t1-t5-e1.html" aria-current="page">Phần 3 · Trade-off T1–T5 &amp; Explain 60s</a>
+    <a href="t1-t5-e1.html" aria-current="page">Phần 3 · T1–T5 &amp; E1</a>
+  </nav>
+  <nav class="concept-nav-pills" aria-label="Nhảy nhanh tới 13 câu hỏi">
+    <a href="index.html#q1">Q1</a>
+    <a href="index.html#q2">Q2</a>
+    <a href="index.html#q3">Q3</a>
+    <a href="q4-q7.html#q4">Q4</a>
+    <a href="q4-q7.html#q5">Q5</a>
+    <a href="q4-q7.html#q6">Q6</a>
+    <a href="q4-q7.html#q7">Q7</a>
+    <a href="#t1">T1</a>
+    <a href="#t2">T2</a>
+    <a href="#t3">T3</a>
+    <a href="#t4">T4</a>
+    <a href="#t5">T5</a>
+    <a href="#e1">E1</a>
   </nav>
 </div>
 <nav class="ve-toc" data-layout="side" aria-label="Mục lục Phần 3">
@@ -207,6 +223,50 @@
       • <b>Cái giá ẩn ít người để ý của <code>WithoutCancel</code>:</b> Vì nó vẫn giữ con trỏ chỉ ngược lên toàn bộ chuỗi <code>valueCtx</code> của request gốc, nếu một middleware xấu nào đó trước đây lỡ nhét cả một <b>vật thể khổng lồ (như nguyên cả struct <code>*http.Request</code> hay body 10 MB)</b> vào <code>WithValue</code>, thì suốt thời gian tác vụ Audit nằm chờ trong hàng đợi nền, 10 MB đó không được GC giải phóng!<br>
       • <b>Khi nào chọn <code>context.Background() + WithTimeout</code>?</b> Khi tác vụ nền kéo dài nhiều phút hoặc đẩy sang hệ thống hàng đợi tách biệt hẳn: lúc đó trích riêng 3 chuỗi chữ nhẹ (<code>traceID</code>, <code>tenantID</code>, <code>userID</code>) vào một struct <code>AuditJob</code> tường minh rồi chạy trên <code>Background() + Timeout</code> sẽ cắt đứt hoàn toàn mọi tham chiếu bộ nhớ tới request cũ!</p>
     </div>
+    <div class="vkey-box">
+      <span class="chip info">Chìa khóa thị giác T1</span>
+      <p><b><code>WithoutCancel(ctx)</code> giữ nguyên cả sợi dây móc ngược lên hồ sơ request cũ</b> (lấy tự động OTel Span + Tenant nhưng giữ sống luôn mọi cục hành lý 10 MB ai đó lỡ treo trên dây); còn <b><code>Background() + Struct tường minh</code> là chép đúng 3 dòng chữ cần dùng sang tờ phiếu mới tinh rồi đốt sạch hồ sơ cũ cho GC dọn RAM ngay lập tức</b>!</p>
+    </div>
+
+    <figure id="fig-t1-detached">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 295" role="img" aria-label="Đối chiếu hai chiến lược tách tác vụ Audit hậu RPC: WithoutCancel giữ chuỗi valueCtx tự động so với context.Background kèm struct dữ liệu trích xuất tường minh">
+          <rect class="ve-bnd" x="20" y="16" width="435" height="262" rx="6"/>
+          <text class="ve-bnd-t" x="36" y="40">CÁCH A · WITHOUTCANCEL + TIMEOUT 5S</text>
+
+          <rect class="ve-bnd" x="485" y="16" width="435" height="262" rx="6"/>
+          <text class="ve-bnd-t" x="501" y="40">CÁCH B · BACKGROUND + STRUCT JOB</text>
+
+          <path class="ve-e is-hot" d="M237 132V176"/>
+          <path class="ve-e" d="M702 132V176"/>
+
+          <g class="ve-n is-key">
+            <rect class="sh" x="45" y="56" width="385" height="76" rx="6"/>
+            <text x="237" y="86">Giữ con trỏ ngược lên chuỗi valueCtx</text>
+            <text class="sub" x="237" y="112">✓ Tự động còn nguyên OTel Span &amp; TenantID</text>
+          </g>
+
+          <g class="slot-warn">
+            <rect x="45" y="176" width="385" height="82" rx="6"/>
+            <text x="237" y="208">Hợp tác vụ ngắn (&lt; 5s) · Cẩn thận GC</text>
+            <text x="237" y="236">Giữ sống mọi object lớn nằm trong WithValue!</text>
+          </g>
+
+          <g class="ve-n">
+            <rect class="sh" x="510" y="56" width="385" height="76" rx="6"/>
+            <text x="702" y="86">Trích 3 chuỗi sang AuditJob (~96 Bytes)</text>
+            <text class="sub" x="702" y="112">Chạy trên context.Background() + Timeout</text>
+          </g>
+
+          <g class="slot-ok">
+            <rect x="510" y="176" width="385" height="82" rx="6"/>
+            <text x="702" y="208">✓ Hợp Worker Queue dài hạn / Batch</text>
+            <text x="702" y="236">Giải phóng 100% RAM của Request gốc ngay!</text>
+          </g>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Dù chọn A hay B, <b>không bao giờ được chạy trần không hạn chót</b>: luôn bọc <code>context.WithTimeout(..., 5*time.Second)</code> kèm <code>defer cancel()</code> và giới hạn số worker nền.</figcaption>
+    </figure>
   </section>
 
   <section id="t2">
@@ -259,6 +319,41 @@
         <li><b>Cấm tuyệt đối trong <code>WithValue</code>:</b> Logger/DB handle toàn cục, cờ tùy chọn hàm (<code>skipCache bool</code>), hoặc dữ liệu đầu vào của bài toán.</li>
       </ul>
     </div>
+    <div class="vkey-box">
+      <span class="chip ok">Chìa khóa thị giác T3</span>
+      <p><b>Tầng HTTP/gRPC Handler là "Trạm Hải Quan Ranh Giới Cứng"</b>: Mọi dữ liệu quyết định rẽ nhánh kinh doanh (<code>tenantID</code>, <code>actorID</code>, <code>role</code>) phải được <b>lôi ra khỏi túi ẩn <code>ctx</code> để đặt thẳng lên mặt bàn tham số hàm</b>; chỉ giấy tờ quan sát hạ tầng (<code>OTel Span</code>, <code>request_id</code>) mới được đi ngầm xuyên xuống đáy Logger/DB!</p>
+    </div>
+
+    <figure id="fig-t3-boundary">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 275" role="img" aria-label="Sơ đồ Ranh giới cứng tại tầng Handler: trích xuất Auth Claims thành tham số tường minh cho Domain Service, chỉ giữ Trace Span đi ngầm trong ctx xuống Logger và DB">
+          <path class="ve-e" d="M230 110H265"/>
+          <path class="ve-e is-hot" d="M490 88H665"/>
+          <text class="ve-el" x="577" y="72">tham số hàm</text>
+          <path class="ve-e is-async" d="M377 154V218H782V154"/>
+          <text class="ve-el" x="580" y="206">ctx chỉ mang Span + Deadline + RequestID</text>
+
+          <g class="ve-n">
+            <rect class="sh" x="20" y="66" width="210" height="88" rx="6"/>
+            <text x="125" y="100">1. Middleware</text>
+            <text class="sub" x="125" y="128">Gắn Span + Auth</text>
+          </g>
+
+          <g class="ve-n is-key">
+            <rect class="sh" x="265" y="66" width="225" height="88" rx="6"/>
+            <text x="377" y="100">2. Handler (Ranh giới!)</text>
+            <text class="sub" x="377" y="128">Trích tenantID, userID</text>
+          </g>
+
+          <g class="ve-n">
+            <rect class="sh" x="665" y="66" width="255" height="88" rx="6"/>
+            <text x="792" y="100">3. Service &amp; DB / Logger</text>
+            <text class="sub" x="792" y="128">Approve(ctx, tenantID, id)</text>
+          </g>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Nhờ vạch ranh giới cứng tại Handler, khi viết Unit Test cho <code>Service.Approve</code> bạn chỉ việc truyền <code>context.Background(), "tenant-A", "inv-1"</code> mà không bao giờ dính lỗi thiếu khóa ngầm lúc chạy!</figcaption>
+    </figure>
   </section>
 
   <section id="t4">
@@ -326,6 +421,70 @@
       <p>• <b>Trước khi gây tác động ra thế giới bên ngoài (hoặc mọi bước nằm gọn trong 1 Local DB Transaction có thể Rollback nguyên tử):</b> Luôn ưu tiên <b>Fail-Fast</b> theo <code>ctx</code> của khách để tiết kiệm tài nguyên tức thì.<br>
       • <b>Ngay sau khi một lệnh không thể tự Rollback đã thành công (ví dụ: Đã gọi API Stripe trừ tiền thẻ khách, đã xuất hóa đơn thuế điện tử, đã bắn lệnh mở khóa cửa vật lý):</b> Bạn đã bước qua <b>Điểm Không Thể Quay Đầu</b>! Các bước ghi nhận biên lai / đối chiếu vào Database nội bộ ngay sau đó <b>PHẢI ĐƯỢC BỌC KHIÊN</b> bằng <code>shieldCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)</code> (tốt nhất kết hợp bảng <b>Transactional Outbox</b> + <b>Idempotency Key</b>) để dù khách hàng vừa sập Wi-Fi ở tích tắc cuối cùng, sổ sách tiền bạc của hệ thống vẫn nhất quán 100%!</p>
     </div>
+    <div class="vkey-box">
+      <span class="chip warn">Chìa khóa thị giác T5</span>
+      <p><b>Vạch Đỏ "Điểm Không Thể Quay Đầu" (Point of No Return)</b>: Trước khi tiền rời thẻ khách, hễ chuông <code>ctx</code> reo là <b>phanh gấp dừng ngay (Fail-Fast)</b>; nhưng ngay giây phút cổng Stripe báo trừ tiền thành công, bạn phải <b>bật Khiên <code>WithoutCancel + WithTimeout(5s)</code></b> để ghi bằng được biên lai xuống DB nội bộ — tuyệt đối không để khách mất tiền mà đơn hàng bốc hơi!</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-t5-ponr">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 295" role="img" aria-label="3 bước đi qua Điểm Không Thể Quay Đầu: trước khi gọi Stripe thì Fail-Fast theo ctx, sau khi Stripe trừ tiền xong thì bật khiên WithoutCancel kèm Timeout 5s để lưu biên lai DB">
+          <path class="ve-e" data-s="1 2 3" d="M285 112H345"/>
+          <path class="ve-e is-hot" data-s="2 3" d="M615 112H665"/>
+          <circle class="ve-tok" data-s="1" r="6" style="offset-path: path('M152 112H285'); --dur: 650ms"/>
+          <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M285 112H615'); --dur: 750ms"/>
+          <circle class="ve-tok" data-s="3" r="6" style="offset-path: path('M615 112H800'); --dur: 750ms"/>
+
+          <g class="ve-n" data-s="0 1">
+            <rect class="sh" x="20" y="64" width="265" height="96" rx="6"/>
+            <text x="152" y="98">Chặng 1: Kiểm kho / Giá</text>
+            <text class="sub" x="152" y="126">✓ Dùng request ctx (Fail-Fast)</text>
+          </g>
+
+          <g class="ve-n is-key" data-s="0 2 3">
+            <rect class="sh" x="345" y="64" width="270" height="96" rx="6"/>
+            <text x="480" y="98">VẠCH ĐỎ: Stripe.Charge()</text>
+            <text class="sub" x="480" y="126">Đã trừ $99 (+ IdempotencyKey)</text>
+          </g>
+
+          <g class="ve-n" data-s="0 3">
+            <rect class="sh" x="665" y="64" width="255" height="96" rx="6"/>
+            <text x="792" y="98">Chặng 3: Lưu Biên Lai DB</text>
+            <text class="sub" x="792" y="126">✓ Bọc WithoutCancel + 5s!</text>
+          </g>
+
+          <g class="ve-at slot-ok" data-s="1">
+            <rect x="20" y="192" width="900" height="72" rx="6"/>
+            <text x="470" y="222">✓ Trước Vạch Đỏ: Khách tắt Wi-Fi → Dừng ngay lập tức, 0 tác dụng phụ, 0 tốn tiền!</text>
+            <text x="470" y="246">Mọi thay đổi trong Local DB Transaction tự động Rollback sạch sẽ.</text>
+          </g>
+
+          <g class="ve-at slot-risk" data-s="2">
+            <rect x="20" y="192" width="900" height="72" rx="6"/>
+            <text x="470" y="222">✕ Nguy cơ tại Vạch Đỏ: Stripe trừ $99 xong ở 498ms, đúng lúc ctx khách hết hạn 500ms!</text>
+            <text x="470" y="246">Nếu truyền tiếp ctx cũ vào db.SaveReceipt(ctx) → DB hủy lệnh → Khách mất $99 mà không có đơn!</text>
+          </g>
+
+          <g class="ve-at slot-ok" data-s="3">
+            <rect x="20" y="192" width="900" height="72" rx="6"/>
+            <text x="470" y="222">✓ Bật Khiên Hậu Cam Kết: shieldCtx, cancel := WithTimeout(WithoutCancel(ctx), 5s)</text>
+            <text x="470" y="246">Đảm bảo ghi xong biên lai DB (kèm Outbox đối soát nếu DB lỗi), giữ nguyên trace_id!</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/3">Trước Điểm Không Thể Quay Đầu: Các bước đọc kiểm tra hoặc nằm trọn trong 1 transaction nội bộ luôn tôn trọng ctx.Err() để Fail-Fast ngay khi khách rời đi.</li>
+          <li data-n="2/3">Khoảnh khắc lệch sổ kinh điển trên Production: Cổng thanh toán ngoài (Stripe/Ngân hàng) không nằm chung DB Transaction với bạn. Khi tiền đã trừ xong ở mili-giây cuối mà client vừa đóng kết nối, hủy bước ghi biên lai kế tiếp sẽ sinh ra sự cố mất tiền nghiêm trọng!</li>
+          <li data-n="3/3">Kiến trúc chuẩn FinTech: Gửi kèm Idempotency-Key sang Stripe (đặt trạng thái PENDING trong DB trước khi gọi), và ngay khi Stripe trả thành công thì bọc bước cập nhật PAID bằng WithoutCancel(ctx) + WithTimeout(5s) để miễn nhiễm với cú dập máy muộn của khách.</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước T5">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Khiên chắn luôn phải có <code>WithTimeout</code> riêng (ví dụ 5 giây) chứ không dùng <code>WithoutCancel</code> trần để tránh treo vĩnh viễn nếu chính Database nội bộ bị sập.</figcaption>
+    </figure>
   </section>
 
   <section id="e1">

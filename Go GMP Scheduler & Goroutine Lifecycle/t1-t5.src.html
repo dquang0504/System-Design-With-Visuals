@@ -82,10 +82,25 @@
 </head>
 <body>
 <div class="concept-topbar">
+  <a class="concept-back-btn" href="../index.html">← Tất cả Chuyên đề</a>
   <nav class="concept-nav-pills" aria-label="Các phần của bộ học liệu">
-    <a href="index.html">Phần 1 · Nền tảng + Q1–Q3</a>
+    <a href="index.html">Phần 1 · Q1–Q3</a>
     <a href="q4-q7.html">Phần 2 · Q4–Q7</a>
-    <a href="t1-t5.html" aria-current="page">Phần 3 · Trade-off T1–T5</a>
+    <a href="t1-t5.html" aria-current="page">Phần 3 · T1–T5</a>
+  </nav>
+  <nav class="concept-nav-pills" aria-label="Nhảy nhanh tới 12 câu hỏi">
+    <a href="index.html#q1">Q1</a>
+    <a href="index.html#q2">Q2</a>
+    <a href="index.html#q3">Q3</a>
+    <a href="q4-q7.html#q4">Q4</a>
+    <a href="q4-q7.html#q5">Q5</a>
+    <a href="q4-q7.html#q6">Q6</a>
+    <a href="q4-q7.html#q7">Q7</a>
+    <a href="#t1">T1</a>
+    <a href="#t2">T2</a>
+    <a href="#t3">T3</a>
+    <a href="#t4">T4</a>
+    <a href="#t5">T5</a>
   </nav>
 </div>
 <nav class="ve-toc" data-layout="side" aria-label="Mục lục Phần 3 Trade-offs">
@@ -433,6 +448,82 @@
       • Hậu quả của việc cố ép <code>GOMAXPROCS = 8</code> trên gói điện 2 CPU: Lúc 8 request cùng parse JSON một lượt, 8 lõi đốt sạch 200 ms quota điện chỉ trong <b>25 ms</b>, rồi cả Pod bị <a class="ve-term" href="concepts/gomaxprocs-cfs.html#sec-cfs" data-term="cfs-throttle">cầu dao CFS</a> khóa cứng suốt <b>75 ms</b> còn lại, cộng thêm bộ dọn rác GC tự đẻ ra 2 worker nền (25% của 8) thay vì 0.5 worker!</p>
     </div>
 
+    <div class="vkey-box">
+      <span class="chip warn">Chìa khóa thị giác T4</span>
+      <p><b>Tăng <code>GOMAXPROCS</code> vượt gói điện trên K8s KHÔNG giúp chờ I/O nhanh hơn 1 mili-giây nào</b> (vì đơn chờ mạng đã treo lên bảng <code>netpoll</code>, trả trống mặt bàn Quầy <code>P</code> rồi!) — nó chỉ biến 2 bếp chạy đều suốt 100 ms thành <b>8 bếp bật lửa khè đốt cạn 200 ms điện trong 25 ms rồi bị cầu dao CFS ngắt cứng 75 ms</b>!</p>
+    </div>
+
+    <figure class="ve-steps" id="fig-t4-mixed">
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 940 315" role="img" aria-label="Đối chiếu tải hỗn hợp I/O + CPU trên Pod limits.cpu = 2 khi đặt GOMAXPROCS = 2 (0ms throttle) so với khi ép GOMAXPROCS = 8 (đóng băng 75ms)">
+          <rect class="ve-bnd" x="20" y="16" width="435" height="278" rx="6"/>
+          <text class="ve-bnd-t" x="36" y="40">CÁCH ĐÚNG · GOMAXPROCS = 2 (= LIMITS.CPU)</text>
+
+          <rect class="ve-bnd" x="485" y="16" width="435" height="278" rx="6"/>
+          <text class="ve-bnd-t" x="501" y="40">NGỘ NHẬN · ÉP GOMAXPROCS = 8 CHO TẢI I/O</text>
+
+          <path class="ve-e" data-s="1 2 3" d="M237 132V178"/>
+          <path class="ve-e is-hot" data-s="2 3" d="M702 132V178"/>
+          <circle class="ve-tok" data-s="1" r="6" style="offset-path: path('M237 132V178'); --dur: 700ms"/>
+          <circle class="ve-tok" data-s="2" r="6" style="offset-path: path('M702 132V178'); --dur: 650ms"/>
+
+          <g class="ve-n is-key" data-s="0 1 2 3">
+            <rect class="sh" x="45" y="56" width="385" height="76" rx="6"/>
+            <text x="237" y="88">1.000 G chờ DB/HTTP nằm ở Netpoll</text>
+            <text class="sub" x="237" y="114">Chiếm 0 Quầy P · 2 P rảnh 100% nấu JSON!</text>
+          </g>
+
+          <g class="ve-at slot-ok" data-s="1 2 3">
+            <rect x="45" y="178" width="385" height="92" rx="6"/>
+            <text x="237" y="212">✓ 2 P × 100 ms = vừa khít 200 ms điện</text>
+            <text x="237" y="242">0 ms CFS Throttle · Chỉ 0.5 GC Worker</text>
+          </g>
+
+          <g class="ve-n" data-s="0 2 3">
+            <rect class="sh" x="510" y="56" width="385" height="76" rx="6"/>
+            <text x="702" y="88">Gai tải: 8 Request trả JSON về cùng lúc</text>
+            <text class="sub" x="702" y="114">8 P cùng bật đốt 200 ms điện trong 25 ms!</text>
+          </g>
+
+          <g class="ve-at slot-risk" data-s="2 3">
+            <rect x="510" y="178" width="385" height="92" rx="6"/>
+            <text x="702" y="212">✕ Đóng băng 75 ms còn lại mỗi chu kỳ!</text>
+            <text x="702" y="242">+ Đẻ 2 GC Workers (25% × 8) cướp thêm CPU</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ve-player">
+        <ol class="ve-cap">
+          <li data-n="1/3">Sự thật về chờ I/O trong Go: Khác với Python/Ruby hay Thread pool cổ điển, goroutine gọi HTTP/SQL bị chặn chờ mạng được gopark đẩy sang epoll netpoll ngay lập tức. Nó KHÔNG chiếm giữ Quầy P nào, nên mở dư P để "bù thời gian chờ I/O" là hoàn toàn vô nghĩa!</li>
+          <li data-n="2/3">Đòn phản công khi gai CPU xuất hiện: Ngay khoảnh khắc 8 response JSON đổ về cùng lúc, cả 8 Quầy P thức dậy giải mã JSON song song, rút cạn sạch 200 ms quota điện chỉ sau 25 ms (200 ÷ 8 = 25 ms) — khiến toàn bộ Pod bị Linux CFS khóa cứng suốt 75 ms còn lại!</li>
+          <li data-n="3/3">Thuế ngầm của bộ dọn rác GC: Trong pha Mark của Garbage Collector, Go dành ~25% số P làm GC Background Mark Workers. Đặt GOMAXPROCS = 8 khiến GC mở tới 2 luồng quét rác song song (bằng nguyên cả tổng quota 2 CPU của Pod!), đẩy độ trễ đuôi p99 tăng vọt.</li>
+        </ol>
+        <button data-go="-1" aria-label="Bước trước">←</button>
+        <button data-play>Play</button>
+        <input type="range" min="0" value="0" aria-label="Bước T4">
+        <button data-go="1" aria-label="Bước tiếp">→</button>
+      </div>
+      <figcaption><span class="fig-n"></span>Kéo thanh trượt bên dưới để thử nghiệm cả trường hợp quota lẻ (ví dụ <code>limits.cpu: 2.5</code>) và xem đánh đổi giữa <code>floor(2.5) = 2</code> với <code>ceil(2.5) = 3</code>.</figcaption>
+    </figure>
+
+    <h3>Bàn cân chỉnh trực tiếp: Kéo thử <code>GOMAXPROCS</code> so với <code>limits.cpu</code> trong 1 chu kỳ 100 ms</h3>
+    <figure id="fig-t4-live">
+      <div id="t4-live-mount"></div>
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 920 190" role="img" aria-label="Biểu đồ thanh chia 100ms chu kỳ Linux CFS thành thời gian chạy thực và thời gian bị khóa CFS Throttle khi thay đổi GOMAXPROCS và limits.cpu">
+          <text class="svg-title" x="20" y="32">Chu kỳ 100 ms của Linux CFS khi gặp đợt giải mã JSON đồng thời</text>
+          <text id="t4-lbl-top" class="svg-mono" x="900" y="32" text-anchor="end"></text>
+          <rect class="bar-bg" x="20" y="46" width="880" height="30" rx="4"/>
+          <rect id="t4-bar-run" class="bar-ok" x="20" y="46" width="880" height="30" rx="4"/>
+          <rect id="t4-bar-thr" class="bar-risk" x="900" y="46" width="0" height="30" rx="4"/>
+
+          <text id="t4-gc-lbl" class="svg-title" x="20" y="114"></text>
+          <text id="t4-note-lbl" class="svg-sub" x="20" y="146"></text>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n"></span>Mô hình minh họa (illustrative): Phần màu xanh là số mili-giây Pod được phép chạy trước khi cạn <code>quota = limits.cpu × 100 ms</code>; phần màu đỏ là thời gian cả Pod bị đông cứng chờ chu kỳ mới.</figcaption>
+    </figure>
+
     <div class="interview-box">
       <span class="chip ok">Chốt hạ phỏng vấn T4</span>
       <h3>Bảng hướng dẫn chọn GOMAXPROCS chuẩn xác</h3>
@@ -631,6 +722,55 @@ func CallLegacyBlockingSDK(ctx context.Context, req Payload) (Resp, error) {
     iRps.addEventListener("input", upd2);
     iDur.addEventListener("input", upd2);
     upd2();
+  }
+
+  var m4 = document.getElementById("t4-live-mount");
+  if (m4) {
+    m4.innerHTML =
+      '<div class="live-controls">' +
+        '<label>1. Giới hạn Pod (limits.cpu) <span class="val-readout" id="t4-v-lim">2.0 vCPU (200ms/100ms)</span>' +
+          '<input id="t4-in-lim" type="range" min="1" max="8" step="0.5" value="2"></label>' +
+        '<label>2. GOMAXPROCS bạn đặt <span class="val-readout" id="t4-v-p">8 Quầy P</span>' +
+          '<input id="t4-in-p" type="range" min="1" max="16" step="1" value="8"></label>' +
+      '</div>';
+
+    var iLim = document.getElementById("t4-in-lim");
+    var iP = document.getElementById("t4-in-p");
+
+    function upd4() {
+      var lim = Number(iLim.value);
+      var p = Number(iP.value);
+      var quotaMs = Math.round(lim * 100);
+      var activeMs = Math.min(100, Math.round((quotaMs / p) * 10) / 10);
+      var throttledMs = Math.max(0, Math.round((100 - activeMs) * 10) / 10);
+      var gcWorkers = (p * 0.25).toFixed(2);
+      var utilCapPct = Math.min(100, Math.round((p / lim) * 100));
+
+      document.getElementById("t4-v-lim").textContent = lim.toFixed(1) + " vCPU (" + quotaMs + "ms / 100ms)";
+      document.getElementById("t4-v-p").textContent = p + " Quầy P";
+      document.getElementById("t4-lbl-top").textContent =
+        throttledMs > 0
+          ? ("Chạy " + activeMs + " ms · ✕ Khóa CFS " + throttledMs + " ms")
+          : ("✓ Chạy mượt cả 100 ms · 0 ms khóa CFS (Khai thác tối đa " + utilCapPct + "% quota)");
+
+      var runW = Math.round((activeMs / 100) * 880);
+      var thrW = 880 - runW;
+      document.getElementById("t4-bar-run").setAttribute("width", String(runW));
+      document.getElementById("t4-bar-thr").setAttribute("x", String(20 + runW));
+      document.getElementById("t4-bar-thr").setAttribute("width", String(thrW));
+
+      document.getElementById("t4-gc-lbl").textContent =
+        "Thuế GC pha Mark (25% × P): ~" + gcWorkers + " luồng GC chạy nền · 1.000 đơn chờ I/O vẫn tốn 0 P nhờ Netpoll.";
+      document.getElementById("t4-note-lbl").textContent =
+        p > Math.ceil(lim)
+          ? "✕ GOMAXPROCS vượt trần CPU Quota: Gai tải CPU đốt cạn điện sớm, p99 bị cộng thêm " + throttledMs + " ms đóng băng!"
+          : (p < Math.floor(lim)
+              ? "⚠ GOMAXPROCS thấp hơn Quota: Không bị throttle nhưng bỏ phí mất " + (100 - utilCapPct) + "% công suất CPU đã thuê."
+              : "✓ Vùng chuẩn Production (automaxprocs / Go 1.25+): Cân bằng tối ưu giữa 0 throttle và 100% hiệu suất CPU!");
+    }
+    iLim.addEventListener("input", upd4);
+    iP.addEventListener("input", upd4);
+    upd4();
   }
 })();
 </script>

@@ -363,6 +363,62 @@ summary { cursor: pointer; font: 500 var(--t-label) var(--font-mono); margin-bot
   .slot-ok rect { fill: color-mix(in srgb, var(--ok) 18%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
   .slot-risk rect { fill: color-mix(in srgb, var(--risk) 22%, var(--surface)); stroke: var(--risk); stroke-width: 2; }
   .slot-ok text, .slot-risk text { fill: var(--text); font: 600 14px var(--font-mono); text-anchor: middle; }
+  .live-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-3);
+    align-items: center;
+    padding: var(--s-3) var(--s-4);
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    margin-bottom: var(--s-3);
+  }
+  .live-controls label {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-1);
+    font: 500 var(--t-small) var(--font-mono);
+    color: var(--text-dim);
+    min-width: 240px;
+    flex: 1;
+  }
+  .live-controls label span.val-readout {
+    color: var(--text);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .live-controls input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .preset-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .preset-btns button {
+    font: 600 12px var(--font-mono);
+    padding: 6px 10px;
+    border-radius: var(--r-1);
+    border: 1px solid var(--border-bright);
+    background: var(--bg);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .preset-btns button[aria-pressed="true"] {
+    background: var(--accent-dim);
+    border-color: var(--accent);
+  }
+  .svg-h { fill: var(--text); font: 600 15px var(--font-body); }
+  .svg-m { fill: var(--text-dim); font: 500 13.5px var(--font-mono); font-variant-numeric: tabular-nums; }
+  .svg-num { fill: var(--text); font: 700 14px var(--font-mono); font-variant-numeric: tabular-nums; }
+  .b-card { fill: var(--surface); stroke: var(--border-bright); stroke-width: 1.5; }
+  .b-hot { fill: color-mix(in srgb, var(--accent) 18%, var(--surface)); stroke: var(--accent); stroke-width: 2; }
+  .b-ok { fill: color-mix(in srgb, var(--ok) 18%, var(--surface)); stroke: var(--ok); stroke-width: 2; }
+  details {
+    margin: var(--s-3) 0;
+    background: var(--surface);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--r-2);
+    padding: var(--s-2) var(--s-4);
+  }
+  details summary { cursor: pointer; font-weight: 600; }
+  details pre { overflow-x: auto; }
+  @media print { .live-controls { display: none; } }
 </style>
 </head>
 <body>
@@ -386,6 +442,7 @@ summary { cursor: pointer; font: 500 var(--t-label) var(--font-mono); margin-bot
     <a href="preemption-stw.html">7. Preemption &amp; STW</a>
     <a href="cgo-lockosthread.html">8. cgo &amp; LockOSThread</a>
     <a href="worker-pool-backpressure.html">9. Worker pool</a>
+    <a href="mcache-mutex.html">10. mcache &amp; Mutex</a>
   </nav>
 </div>
 <main>
@@ -409,7 +466,7 @@ summary { cursor: pointer; font: 500 var(--t-label) var(--font-mono); margin-bot
     <span class="chip ok">3. P (Processor) — Quầy bếp giữ Khay đơn + Tủ RAM mcache</span>
     <p>Khi chương trình khởi động, Go mở sẵn đúng <a class="ve-term" href="gomaxprocs-cfs.html#sec-gomaxprocs" data-term="gomaxprocs">GOMAXPROCS</a> chiếc Quầy bếp <code>P</code> (ví dụ máy 8 lõi = 8 quầy). Trên mặt bàn của mỗi Quầy <code>P</code> đặt sẵn:<br>
     • Một <a class="ve-term" href="run-queues.html#sec-local" data-term="local-queue">Khay đơn riêng (256 chỗ)</a> + 1 <a class="ve-term" href="run-queues.html#sec-runnext" data-term="runnext">Ô đơn nóng runnext</a> (lấy đơn không cần tranh ổ khóa với quầy khác).<br>
-    • Một tủ cấp phát bộ nhớ siêu tốc <code>mcache</code> (cấp biến nhỏ không cần khóa Heap toàn cục).</p>
+    • Một tủ cấp phát bộ nhớ siêu tốc <a class="ve-term" href="mcache-mutex.html#sec-mcache" data-term="mcache">mcache</a> (cấp biến nhỏ không cần khóa Heap toàn cục — không phải server Memcached!).</p>
   </div>
 
   <figure class="ve-steps" id="fig-why-p">
@@ -471,8 +528,137 @@ summary { cursor: pointer; font: 500 var(--t-label) var(--font-mono); margin-bot
     </div>
     <figcaption><span class="fig-n">Fig. 1</span>Nhớ ngắn gọn: G là việc cần làm, M là sức lao động, còn P là bàn đồ nghề giúp chia việc không cần khóa.</figcaption>
   </figure>
+
+  <section id="sec-p-anatomy">
+    <div class="sec-head">
+      <p class="ve-label caps">Định lượng chính xác · Tỉ lệ 1 : 1 : 1 : 1</p>
+      <h2>Mặc định có bao nhiêu Quầy P? Mỗi P có 1 chiếc khay (chia 256 ngăn), đúng 1 ô <code>runnext</code> và đúng 1 tủ <code>mcache</code></h2>
+    </div>
+
+    <div class="story-banner">
+      <span class="chip info">Coi chừng nhầm "256 cái khay" với "1 cái khay có 256 ngăn"!</span>
+      <p>• <b>Mặc định có bao nhiêu Quầy <code>P</code>?</b> Bằng đúng <b><code>GOMAXPROCS</code> = số lõi CPU logic (vCPU)</b> mà Go nhìn thấy khi khởi động (ví dụ laptop 8 lõi → mặc định mở <b>8 Quầy <code>P</code></b> từ <code>P0</code> đến <code>P7</code>; từ Go 1.25+ trên Kubernetes tự lấy theo giới hạn CPU container).<br>
+      • <b>Mỗi Quầy <code>P</code> có mấy khay?</b> Chỉ có <b>ĐÚNG 1 chiếc Khay đơn riêng (<code>Local Run Queue</code>)</b>, nhưng bên trong chiếc khay đó được đúc cứng <b>256 ngăn chứa phiếu</b> (mảng cố định <code>runq [256]guintptr</code> — không co giãn!).<br>
+      • <b>Số <code>runnext</code> và số <code>mcache</code> có bằng số lượng <code>P</code> không?</b> <b>BẰNG TUYỆT ĐỐI 1 : 1!</b> Cả 3 món (<code>1 ô runnext</code> + <code>1 khay 256 ngăn</code> + <code>1 tủ mcache</code>) đều là linh kiện gắn chặt vào từng struct <code>p</code>. Mở <code>N</code> Quầy <code>P</code> là có đúng <code>N</code> ô <code>runnext</code>, <code>N</code> khay riêng và <code>N</code> tủ <code>mcache</code> — chỉ riêng <b>Bảng đơn chung <code>Global Run Queue</code></b> là cả nhà hàng dùng chung <b>đúng 1 cái duy nhất</b>!</p>
+    </div>
+
+    <figure id="fig-p-ratio">
+      <div id="p-ratio-controls"></div>
+      <div class="frame">
+        <svg class="ve-svg" viewBox="0 0 920 325" role="img" aria-label="Giải phẫu mặt bàn 1 Quầy P và bảng kiểm kê tổng số lượng P, runnext, Local Queue 256 ngăn, mcache và Global Queue theo GOMAXPROCS" style="--ve-min: 789px">
+          <g id="p-ratio-canvas"></g>
+        </svg>
+      </div>
+      <figcaption><span class="fig-n">Fig. 2</span>Kéo thanh trượt <code>GOMAXPROCS</code> để thấy tỉ lệ <code>1 P : 1 runnext : 1 Local Queue (256 ngăn) : 1 mcache</code> nhân lên đồng bộ, trong khi <code>Global Run Queue</code> luôn đứng yên ở con số 1.</figcaption>
+    </figure>
+
+    <details>
+      <summary>Xem bằng chứng trực tiếp trong mã nguồn Go Runtime (<code>src/runtime/runtime2.go</code>)</summary>
+      <pre><code>// Trích lược cấu trúc 1 Quầy P thực tế bên trong Go Runtime:
+type p struct {
+    id      int32
+    status  uint32 // pidle, prunning, psyscall...
+
+    mcache  *mcache        // ĐÚNG 1 tủ phát RAM mcache gắn riêng cho P này!
+
+    // ĐÚNG 1 chiếc Khay riêng (mảng vòng cố định 256 ngăn chứa phiếu G):
+    runqhead uint32
+    runqtail uint32
+    runq     [256]guintptr // &lt;-- 1 mảng 256 ngăn (KHÔNG PHẢI 256 cái khay!)
+
+    // ĐÚNG 1 ô đơn nóng kẹp tối đa 1 tờ phiếu G ưu tiên chạy kế tiếp:
+    runnext  guintptr
+}</code></pre>
+    </details>
+  </section>
 </main>
 <script src="../assets/glossary.js"></script>
+<script>
+(function () {
+  var ctl = document.getElementById("p-ratio-controls");
+  var cvs = document.getElementById("p-ratio-canvas");
+  if (!ctl || !cvs) return;
+
+  var n = 8;
+
+  ctl.innerHTML =
+    '<div class="live-controls">' +
+      '<label>Số Quầy P mở (GOMAXPROCS mặc định = số vCPU): <span class="val-readout" id="lbl-p-cnt">8 Quầy P</span>' +
+        '<input type="range" id="rng-p-cnt" min="1" max="32" step="1" value="8">' +
+      '</label>' +
+      '<div class="preset-btns" role="group" aria-label="Cấu hình máy mẫu">' +
+        '<button type="button" data-p="2" aria-pressed="false">K8s Pod (2 vCPU)</button>' +
+        '<button type="button" data-p="8" aria-pressed="true">Laptop (8 vCPU)</button>' +
+        '<button type="button" data-p="16" aria-pressed="false">Server (16 vCPU)</button>' +
+      '</div>' +
+    '</div>';
+
+  function draw() {
+    var localSlots = n * 256;
+    var maxNoLockG = localSlots + n;
+    document.getElementById("lbl-p-cnt").textContent = n + " Quầy P (P0 .. P" + (n - 1) + ")";
+    var btns = ctl.querySelectorAll("button[data-p]");
+    for (var i = 0; i < btns.length; i++) {
+      var val = parseInt(btns[i].getAttribute("data-p"), 10);
+      btns[i].setAttribute("aria-pressed", val === n ? "true" : "false");
+    }
+
+    cvs.innerHTML =
+      '<rect class="ve-bnd" x="20" y="16" width="415" height="292" rx="6"/>' +
+      '<text class="ve-bnd-t" x="36" y="40">GIẢI PHẪU MẶT BÀN CỦA 1 QUẦY P BẤT KỲ</text>' +
+
+      '<rect class="b-hot" x="42" y="58" width="370" height="66" rx="6"/>' +
+      '<text class="svg-h" x="227" y="84" text-anchor="middle">1 × Ô đơn nóng runnext</text>' +
+      '<text class="svg-m" x="227" y="108" text-anchor="middle">Sức chứa: đúng 1 phiếu G ưu tiên số 1</text>' +
+
+      '<rect class="b-card" x="42" y="138" width="370" height="74" rx="6"/>' +
+      '<text class="svg-h" x="227" y="166" text-anchor="middle">1 × Khay riêng Local Run Queue</text>' +
+      '<text class="svg-m" x="227" y="192" text-anchor="middle">Chia cố định 256 ngăn phiếu (runq[256])</text>' +
+
+      '<rect class="b-ok" x="42" y="226" width="370" height="66" rx="6"/>' +
+      '<text class="svg-h" x="227" y="252" text-anchor="middle">1 × Tủ phát RAM mcache</text>' +
+      '<text class="svg-m" x="227" y="276" text-anchor="middle">68 cỡ ô nhớ 8B..32KB · Rút 0 Mutex</text>' +
+
+      '<rect class="ve-bnd" x="460" y="16" width="440" height="292" rx="6"/>' +
+      '<text class="ve-bnd-t" x="476" y="40">TỔNG KIỂM KÊ CẢ NHÀ HÀNG (GOMAXPROCS = ' + n + ')</text>' +
+
+      '<rect class="b-card" x="482" y="58" width="396" height="170" rx="6"/>' +
+      '<text class="svg-m" x="500" y="88">• Số Quầy P mở:</text>' +
+      '<text class="svg-num" x="860" y="88" text-anchor="end">' + n + ' quầy</text>' +
+
+      '<text class="svg-m" x="500" y="118">• Số ô runnext:</text>' +
+      '<text class="svg-num" x="860" y="118" text-anchor="end">' + n + ' ô (' + n + ' chỗ)</text>' +
+
+      '<text class="svg-m" x="500" y="148">• Số Khay Local:</text>' +
+      '<text class="svg-num" x="860" y="148" text-anchor="end">' + n + ' khay (' + localSlots + ' ngăn)</text>' +
+
+      '<text class="svg-m" x="500" y="178">• Số tủ mcache:</text>' +
+      '<text class="svg-num" x="860" y="178" text-anchor="end">' + n + ' tủ</text>' +
+
+      '<text class="svg-m" x="500" y="208">→ Tổng chỗ 0 khóa:</text>' +
+      '<text class="svg-num" x="860" y="208" text-anchor="end">' + maxNoLockG + ' phiếu G</text>' +
+
+      '<rect class="b-hot" x="482" y="240" width="396" height="52" rx="6"/>' +
+      '<text class="svg-m" x="502" y="271">• Bảng Global (Mutex):</text>' +
+      '<text class="svg-num" x="858" y="271" text-anchor="end">CỐ ĐỊNH 1 BẢNG</text>';
+  }
+
+  document.getElementById("rng-p-cnt").addEventListener("input", function (e) {
+    n = parseInt(e.target.value, 10) || 1;
+    draw();
+  });
+  var pBtns = ctl.querySelectorAll("button[data-p]");
+  for (var j = 0; j < pBtns.length; j++) {
+    pBtns[j].addEventListener("click", function () {
+      n = parseInt(this.getAttribute("data-p"), 10) || 8;
+      document.getElementById("rng-p-cnt").value = String(n);
+      draw();
+    });
+  }
+
+  draw();
+})();
+</script>
 <script data-ve-kit>
 // Reader replies, shared by kit pages and plan pages: the note popover, the selection buttons, and sending one reply
 // to the agent. Kit pages turn on page replies with veReply.page(); plan.js builds its own response on the same parts.

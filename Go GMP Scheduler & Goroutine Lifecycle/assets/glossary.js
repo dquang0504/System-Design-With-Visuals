@@ -8,6 +8,7 @@
   var C7 = "Preemption & STW · Trang phụ 7";
   var C8 = "cgo & LockOSThread · Trang phụ 8";
   var C9 = "Worker pool · Trang phụ 9";
+  var C10 = "mcache & Mutex · Trang phụ 10";
 
   var GLOSSARY = {
     "goroutine": { cat: C1, title: "Goroutine (G) — Tờ phiếu order món",
@@ -141,7 +142,15 @@
     "backpressure": { cat: C9, title: "Backpressure — Bếp quá tải thì báo ngược cho quầy nhận đơn",
       analogy: "Bếp đầy thì quầy nhận đơn nói với khách 'chờ chút', thay vì cứ nhận đơn rồi chất đống.",
       tech: "Cơ chế làm bên sản xuất chậm lại hoặc bị chặn khi bên tiêu thụ không kịp, giúp bộ nhớ không tăng vô hạn.",
-      page: "concepts/worker-pool-backpressure.html#sec-backpressure" }
+      page: "concepts/worker-pool-backpressure.html#sec-backpressure" },
+    "mcache": { cat: C10, title: "mcache (Memory Cache) — Ngăn kéo phát RAM 0 khóa trên Quầy P",
+      analogy: "Hộp tiền lẻ để sẵn dưới ngăn kéo từng Quầy bếp P: đầu bếp thò tay rút ô nhớ trong ~3ns không cần chìa khóa. Hoàn toàn KHÔNG PHẢI server Memcached ngoài mạng!",
+      tech: "Bộ nhớ đệm cấp phát Heap cục bộ trên mỗi P (chứa các mspan cắt sẵn từ 8B đến 32KB). Cấp biến nhỏ lock-free (0 Mutex); hết vỉ mới xuống mcentral/mheap.",
+      page: "concepts/mcache-mutex.html#sec-mcache" },
+    "sched-mutex": { cat: C10, title: "Mutex trong GMP — Chỉ khóa Bảng chung, KHÔNG khóa từng Goroutine!",
+      analogy: "Từng tờ phiếu Goroutine và khay riêng trên Quầy P KHÔNG HỀ có ổ khóa nào! Ổ khóa chỉ treo ở Bảng đơn chung giữa sảnh và Két sắt RAM tổng.",
+      tech: "Goroutine và Local Queue/mcache của P hoạt động không Mutex. Runtime chỉ dùng Mutex ở tài nguyên chia sẻ toàn cục (Global Run Queue sched.lock, mcentral, mheap).",
+      page: "concepts/mcache-mutex.html#sec-mutex-myth" }
   };
 
   var path = window.location.pathname.replace(/\\/g, "/");
